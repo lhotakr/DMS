@@ -54,7 +54,7 @@ try {
     $manifest = Join-Path $out 'SHA256_manifest.txt'
     Get-ChildItem -LiteralPath $publish -File -Recurse | ForEach-Object {
         $rel = $_.FullName.Substring($publish.Length).TrimStart('\')
-        $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
         "$hash  $rel"
     } | Set-Content -LiteralPath $manifest -Encoding UTF8
 
