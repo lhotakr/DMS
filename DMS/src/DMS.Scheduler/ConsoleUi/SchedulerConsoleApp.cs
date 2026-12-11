@@ -281,9 +281,7 @@ public sealed class SchedulerConsoleApp
                 .StartAsync(
                     $"Running {Markup.Escape(selected.Name)}...",
                     async _ =>
-                        await runtime.Runner.RunAsync(
-                            selected,
-                            DateTime.Now));
+                        await SchedulerManualRun.RunAsync(settings, runtime, selected));
 
         if (!result.Success)
         {

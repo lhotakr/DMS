@@ -100,6 +100,19 @@ public static class SchedulerCli
                 "run",
                 StringComparison.OrdinalIgnoreCase))
         {
+            // JOB10 supplies its own data root; do not silently use a different user profile.
+            if (args.Length != 3)
+            {
+                if (args.Length != 5 || !string.Equals(args[3], "--data-root", StringComparison.OrdinalIgnoreCase)
+                    || !Path.IsPathFullyQualified(args[4]))
+                {
+                    Console.Error.WriteLine("Usage: job run <id> [--data-root <absolute-path>]");
+                    return 2;
+                }
+                settings.DataRoot = Path.GetFullPath(args[4]);
+                settings.EnvironmentName = Path.GetFileName(settings.DataRoot.TrimEnd('\\', '/'));
+                settings.Normalize();
+            }
             var runtime = SchedulerRuntimeFactory.Create(settings);
             var file = await runtime.JobRepository.LoadAsync();
             var token = args[2];
@@ -121,9 +134,7 @@ public static class SchedulerCli
                 return 4;
             }
 
-            var result = await runtime.Runner.RunAsync(
-                job,
-                DateTime.Now);
+            var result = await SchedulerManualRun.RunAsync(settings, runtime, job);
 
             if (!result.Success)
             {

@@ -12,7 +12,7 @@ public sealed class SchedulerRuntime
     public required ScheduledJobRepository JobRepository { get; init; }
     public required ScheduledReportTemplateRepository TemplateRepository { get; init; }
     public required ScheduledJobRunner Runner { get; init; }
-    public required SchedulerEngine Engine { get; init; }
+    public required DurableSchedulerEngine Engine { get; init; }
     public required SchedulerTextLogger Logger { get; init; }
 }
 
@@ -33,7 +33,6 @@ public static class SchedulerRuntimeFactory
         SchedulerStorageRecovery.VerifyRequiredFiles(settings);
 
         Directory.CreateDirectory(settings.SchedulerRoot);
-        Directory.CreateDirectory(settings.OutputPath);
 
         var mesSettings =
             new MesDatabaseSettingsService()
@@ -97,9 +96,12 @@ public static class SchedulerRuntimeFactory
                 logger.Write);
 
         var engine =
-            new SchedulerEngine(
-                jobRepository,
-                runner,
+            new DurableSchedulerEngine(
+                settings.SchedulerRoot,
+                settings.JobsPath,
+                runner.RunAsync,
+                () => SchedulerStorageRecovery.VerifyRequiredFiles(settings),
+                job => SchedulerPathChecks.VerifyOutputs(settings, job),
                 logger.Write);
 
 

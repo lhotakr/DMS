@@ -64,6 +64,7 @@ public partial class Job10SchedulerView : UserControl
                 _templatesPath);
 
         ApplyLocalization();
+        InitializeSchedulerStatus();
 
         Loaded += Job10SchedulerView_Loaded;
     }
@@ -1184,11 +1185,11 @@ public partial class Job10SchedulerView : UserControl
     }
 
 
-    private static string BuildSchedulerArguments(
-        string jobId)
+    private string BuildSchedulerArguments(string jobId)
     {
-        return
-            $"job run \"{jobId}\"";
+        var root = Path.GetDirectoryName(Path.GetDirectoryName(_jobsPath))
+            ?? throw new InvalidOperationException("DMS data root could not be resolved from JOB10.");
+        return $"job run \"{jobId}\" --data-root \"{root}\"";
     }
 
     private static string DescribeJob(

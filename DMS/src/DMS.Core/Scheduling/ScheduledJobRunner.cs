@@ -65,7 +65,7 @@ public sealed class ScheduledJobRunner
                     job.TemplateId))
             {
                 var templateFile =
-                    await _templateRepository.LoadAsync();
+                    await _templateRepository.LoadAsync(cancellationToken);
 
                 template =
                     templateFile.Templates.FirstOrDefault(
@@ -249,11 +249,15 @@ public sealed class ScheduledJobRunner
                 Log(
                     $"JOB_PARTIAL_FAIL Id={job.Id}; Delivered={destinations.Count}; Failed={deliveryErrors.Count}; Error={error}");
 
-                return ScheduledJobRunResult.Fail(
-                    job.Id,
-                    startedUtc,
-                    finishedUtc,
-                    error);
+                return new ScheduledJobRunResult
+                {
+                    JobId = job.Id,
+                    Success = false,
+                    StartedUtc = startedUtc,
+                    FinishedUtc = finishedUtc,
+                    Destinations = destinations,
+                    Error = error
+                };
             }
 
             Log(

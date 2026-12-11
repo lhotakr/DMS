@@ -43,6 +43,26 @@
                        Margin="0,4,0,0"
                        FontSize="13"
                        Foreground="{DynamicResource DmsMutedForegroundBrush}"/>
+            <Expander x:Name="RuntimeStatusExpander" Margin="0,8,0,0" IsExpanded="True"
+                      Foreground="{DynamicResource DmsForegroundBrush}">
+                <StackPanel Margin="0,4,0,0">
+                    <TextBlock x:Name="TxtSchedulerRuntimeStatus" TextWrapping="Wrap" FontSize="12"
+                               Foreground="{DynamicResource DmsForegroundBrush}"/>
+                    <DataGrid x:Name="GridSchedulerRuntimeJobs" Margin="0,4,0,0" MaxHeight="140"
+                              AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+                              HeadersVisibility="Column" CellStyle="{StaticResource Job10GridCellStyle}"
+                              Background="{DynamicResource DmsBackgroundBrush}"
+                              Foreground="{DynamicResource DmsForegroundBrush}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn x:Name="RuntimeJobColumn" Binding="{Binding Name}" Width="*" MinWidth="100"/>
+                            <DataGridTextColumn x:Name="RuntimeNextColumn" Binding="{Binding Next}" Width="210"/>
+                            <DataGridTextColumn x:Name="RuntimeLastColumn" Binding="{Binding Last}" Width="145"/>
+                            <DataGridTextColumn x:Name="RuntimeStateColumn" Binding="{Binding State}" Width="120"/>
+                            <DataGridTextColumn x:Name="RuntimeErrorColumn" Binding="{Binding Error}" Width="2*" MinWidth="120"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </StackPanel>
+            </Expander>
         </StackPanel>
 
         <Grid Grid.Row="2">

@@ -1,0 +1,158 @@
+using DMS.Core.Scheduling;
+
+static void Check(bool condition, string message)
+{
+    if (!condition) throw new InvalidOperationException("FAIL: " + message);
+    Console.WriteLine("PASS: " + message);
+}
+static ScheduledJobDefinition Job(string id, string cron = "* * * * *") => new()
+{
+    Id = id, Name = id, IsEnabled = true, TimeZoneId = "UTC", CronExpression = cron,
+    Deliveries = new() { new() { Type = "ServerFolder", IsEnabled = true } }
+};
+static async Task Until(Func<bool> predicate, string reason)
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    while (!predicate())
+    {
+        try { await Task.Delay(50, timeout.Token); }
+        catch (OperationCanceledException) { throw new Exception("Timeout: " + reason); }
+    }
+}
+static async Task Stop(Task task, CancellationTokenSource cts)
+{
+    cts.Cancel();
+    try { await task.WaitAsync(TimeSpan.FromSeconds(15)); }
+    catch (OperationCanceledException) { }
+}
+
+var root = Path.Combine(Path.GetTempPath(), "DMS-Scheduler-Test-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(root);
+try
+{
+    var start = new DateTime(2026, 12, 11, 6, 0, 0, DateTimeKind.Utc);
+    var jobs = new[] { Job("A"), Job("B", "1 6 * * *") };
+    var state = new DurableSchedulerState();
+    DurableSchedulerPlanner.Plan(state, jobs, start);
+    Check(state.Runs.Count == 1, "First launch queues only current minute; no legacy replay");
+    DurableSchedulerPlanner.Plan(state, jobs, start.AddMinutes(2));
+    Check(state.Runs.Count == 4 && state.Runs.Values.Any(r => r.JobId == "B" && r.ScheduledLocal.Minute == 1), "Missed minutes queued after delay");
+    DurableSchedulerPlanner.Plan(state, jobs, start.AddMinutes(2));
+    Check(state.Runs.Count == 4, "Repeated tick does not duplicate");
+    var running = state.Runs.Values.First(); running.State = "Running";
+    SchedulerStateFiles.Write(Path.Combine(root, SchedulerStateFiles.StateFileName), state);
+    state = SchedulerStateFiles.LoadState(root);
+    DurableSchedulerPlanner.RecoverInterrupted(state, start.AddMinutes(3));
+    Check(state.Runs.Values.Count(r => r.State == "Uncertain") == 1, "Interrupted run is never blindly retried");
+    DurableSchedulerPlanner.Plan(state, jobs, start.AddMinutes(3));
+    Check(state.Runs.Count == 5, "Persistent cursor resumes after restart");
+    var newJob = Job("NEW");
+    DurableSchedulerPlanner.Plan(state, new[] { newJob }, start.AddMinutes(7));
+    Check(state.Runs.Values.Count(r => r.JobId == "NEW") == 1, "New job does not replay earlier minutes");
+    newJob.IsEnabled = false;
+    DurableSchedulerPlanner.Plan(state, new[] { newJob }, start.AddMinutes(9));
+    Check(state.Runs.Values.Count(r => r.JobId == "NEW") == 1, "Disabled job is not planned");
+    newJob.IsEnabled = true;
+    DurableSchedulerPlanner.Plan(state, new[] { newJob }, start.AddMinutes(11));
+    Check(state.Runs.Values.Count(r => r.JobId == "NEW") == 2, "Re-enabled job does not backfill disabled interval");
+    var invalid = Job("BAD", "invalid");
+    DurableSchedulerPlanner.Plan(state, new[] { invalid, Job("OK") }, start);
+    Check(state.Cursors["BAD"].Error is not null && state.Runs.Values.Any(r => r.JobId == "OK"), "Invalid cron does not disable other jobs");
+    var capped = new DurableSchedulerState();
+    DurableSchedulerPlanner.Plan(capped, new[] { Job("CAP") }, start);
+    DurableSchedulerPlanner.Plan(capped, new[] { Job("CAP") }, start.AddDays(3));
+    Check(capped.Runs.Count == 1 + 48 * 60, "48-hour catch-up cap");
+    var dst = new DurableSchedulerState();
+    var prague = Job("DST", "30 2 * * *"); prague.TimeZoneId = "Europe/Prague";
+    var fallback = new DateTime(2026, 10, 25, 0, 0, 0, DateTimeKind.Utc);
+    DurableSchedulerPlanner.Plan(dst, new[] { prague }, fallback);
+    DurableSchedulerPlanner.Plan(dst, new[] { prague }, fallback.AddHours(2));
+    Check(dst.Runs.Count == 1, "Repeated DST local minute executes only once");
+    using (var lease = SchedulerShareLease.TryAcquire(root))
+    {
+        Check(lease is not null, "Shared lock acquired");
+        using var second = SchedulerShareLease.TryAcquire(root);
+        Check(second is null, "Second instance cannot acquire shared lock");
+    }
+    using (var lease = SchedulerShareLease.TryAcquire(root)) Check(lease is not null, "Released lock can be acquired");
+    using (var jobLock = SchedulerShareLease.TryAcquireJob(root, "same"))
+    {
+        Check(jobLock is not null, "Job lock acquired");
+        using var duplicate = SchedulerShareLease.TryAcquireJob(root, "SAME");
+        using var different = SchedulerShareLease.TryAcquireJob(root, "different");
+        Check(duplicate is null && different is not null, "Manual and automatic runs share a case-insensitive per-job lock");
+    }
+    var archiveState = new DurableSchedulerState();
+    DurableSchedulerPlanner.Plan(archiveState, new[] { Job("ARCHIVE") }, start.AddDays(-91));
+    var archived = archiveState.Runs.Values.Single(); archived.State = "Success"; archived.FinishedUtc = start.AddDays(-91);
+    DurableSchedulerPlanner.ArchiveHistory(root, archiveState, start);
+    var archiveFile = Path.Combine(root, "SchedulerHistory", archived.ScheduledUtc.ToString("yyyy-MM") + ".json");
+    Check(archiveState.Runs.Count == 0 && SchedulerStateFiles.Read<Dictionary<string, SchedulerRunRecord>>(archiveFile).ContainsKey(archived.Key), "Old terminal history archived without deletion");
+    var broken = Path.Combine(root, "broken.json"); File.WriteAllText(broken, "{");
+    try { SchedulerStateFiles.Read<ScheduledJobFile>(broken); throw new Exception("Corrupt config accepted"); }
+    catch (InvalidDataException) { Console.WriteLine("PASS: corrupt JSON fails closed"); }
+
+    var liveRoot = Path.Combine(root, "live"); Directory.CreateDirectory(liveRoot);
+    var jobsPath = Path.Combine(liveRoot, "jobs.json");
+    var statusPath = Path.Combine(liveRoot, SchedulerStateFiles.StatusFileName);
+    SchedulerStateFiles.Write(jobsPath, new ScheduledJobFile { Jobs = new() { Job("slow", "0 6 * * *"), Job("next", "1 6 * * *") } });
+    long clockTicks = start.Ticks;
+    DateTime Clock() => new(Interlocked.Read(ref clockTicks), DateTimeKind.Utc);
+    var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var nextStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var calls = 0;
+    async Task<ScheduledJobRunResult> Run(ScheduledJobDefinition j, DateTime when, CancellationToken token)
+    {
+        Interlocked.Increment(ref calls);
+        if (j.Id == "slow") { slowStarted.TrySetResult(); await release.Task.WaitAsync(token); }
+        else { Check(when.Minute == 1, "Original scheduled minute passed to generator"); nextStarted.TrySetResult(); }
+        return ScheduledJobRunResult.Ok(j.Id, Clock(), Clock(), new[] { "test" });
+    }
+    using (var cts = new CancellationTokenSource())
+    {
+        var engine = new DurableSchedulerEngine(liveRoot, jobsPath, Run, () => { }, _ => { }, Console.WriteLine, Clock);
+        var task = engine.RunLoopAsync("SERVICE", TimeSpan.FromMilliseconds(100), cts.Token);
+        try
+        {
+            await slowStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Interlocked.Exchange(ref clockTicks, start.AddMinutes(1).Ticks);
+            await Until(() => { try { var s = SchedulerStateFiles.Read<SchedulerLiveStatus>(statusPath); return s.Queued == 1 && s.Running == 1 && s.HeartbeatUtc == Clock(); } catch (IOException) { return false; } }, "Heartbeat / queue while generator blocked");
+            Check(calls == 1, "Planner keeps running while report generation is blocked");
+            release.TrySetResult();
+            await nextStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            await Until(() => SchedulerStateFiles.LoadState(liveRoot).Runs.Values.Count(r => r.State == "Success") == 2, "Both reports completed");
+        }
+        finally { await Stop(task, cts); }
+    }
+    using (var cts = new CancellationTokenSource())
+    {
+        var restarted = new DurableSchedulerEngine(liveRoot, jobsPath, Run, () => { }, _ => { }, Console.WriteLine, Clock);
+        var task = restarted.RunLoopAsync("SERVICE", TimeSpan.FromMilliseconds(100), cts.Token);
+        try { await Task.Delay(800); Check(calls == 2, "Restart in same minute does not repeat completed reports"); }
+        finally { await Stop(task, cts); }
+    }
+    var deferRoot = Path.Combine(root, "defer"); Directory.CreateDirectory(deferRoot);
+    var deferJobs = Path.Combine(deferRoot, "jobs.json");
+    SchedulerStateFiles.Write(deferJobs, new ScheduledJobFile { Jobs = new() { Job("defer", "0 6 * * *") } });
+    Interlocked.Exchange(ref clockTicks, start.Ticks);
+    var available = 0; var deferCalls = 0;
+    using (var cts = new CancellationTokenSource())
+    {
+        var engine = new DurableSchedulerEngine(deferRoot, deferJobs,
+            (j, when, ct) => { Interlocked.Increment(ref deferCalls); return Task.FromResult(ScheduledJobRunResult.Ok(j.Id, Clock(), Clock(), new[] { "test" })); },
+            () => { }, _ => { if (Volatile.Read(ref available) == 0) throw new IOException("Test path unavailable"); }, Console.WriteLine, Clock);
+        var task = engine.RunLoopAsync("SERVICE", TimeSpan.FromMilliseconds(100), cts.Token);
+        try
+        {
+            await Until(() => SchedulerStateFiles.LoadState(deferRoot).Runs.Values.Any(r => r.State == "Queued" && r.NotBeforeUtc.HasValue), "Deferred output");
+            Check(deferCalls == 0, "Unavailable output prevents report/delivery start");
+            Volatile.Write(ref available, 1); Interlocked.Exchange(ref clockTicks, start.AddMinutes(1).Ticks);
+            await Until(() => SchedulerStateFiles.LoadState(deferRoot).Runs.Values.Any(r => r.State == "Success"), "Output restored");
+            Check(deferCalls == 1, "Deferred occurrence resumes exactly once");
+        }
+        finally { await Stop(task, cts); }
+    }
+    Console.WriteLine("ALL SCHEDULER SMOKE TESTS PASSED");
+}
+finally { Directory.Delete(root, recursive: true); }
