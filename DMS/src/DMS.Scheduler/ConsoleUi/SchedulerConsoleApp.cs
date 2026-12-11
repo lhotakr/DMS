@@ -41,6 +41,7 @@ public sealed class SchedulerConsoleApp
                     new SelectionPrompt<string>()
                         .Title("[bold]Choose action[/]")
                         .AddChoices(
+                            "Cron console",
                             "Start scheduler",
                             "Stop scheduler",
                             "Restart scheduler",
@@ -57,6 +58,10 @@ public sealed class SchedulerConsoleApp
             {
                 switch (choice)
                 {
+                    case "Cron console":
+                        await new SchedulerCronConsole(settings).RunAsync();
+                        break;
+
                     case "Start scheduler":
                         processManager.StartBackground();
                         AnsiConsole.MarkupLine(
@@ -141,12 +146,7 @@ public sealed class SchedulerConsoleApp
 
         try
         {
-            var runtime =
-                SchedulerRuntimeFactory.Create(
-                    settings);
-
-            var file =
-                await runtime.JobRepository.LoadAsync();
+            var file = SchedulerStateFiles.Read<ScheduledJobFile>(settings.JobsPath);
 
             jobsText =
                 $"{file.Jobs.Count} configured / " +
@@ -162,7 +162,7 @@ public sealed class SchedulerConsoleApp
                 .AddColumn();
 
         grid.AddRow(
-            "[bold]Scheduler[/]",
+            "[bold]Local user process[/]",
             schedulerText);
 
         grid.AddRow(
@@ -180,6 +180,19 @@ public sealed class SchedulerConsoleApp
         grid.AddRow(
             "[bold]Data root[/]",
             Markup.Escape(settings.DataRoot));
+
+        try
+        {
+            var shared = SchedulerStateFiles.Read<SchedulerLiveStatus>(
+                Path.Combine(settings.SchedulerRoot, SchedulerStateFiles.StatusFileName));
+            var age = (DateTime.UtcNow - shared.HeartbeatUtc.ToUniversalTime()).TotalSeconds;
+            var label = shared.Version != 1 || age < -60 || age > 90 ? "STALE / NOT CONFIRMED" : shared.State;
+            grid.AddRow("[bold]Shared scheduler[/]", Markup.Escape($"{label} | {shared.Mode} | {shared.Host} | {age:F0}s"));
+        }
+        catch (Exception ex)
+        {
+            grid.AddRow("[bold]Shared scheduler[/]", Markup.Escape("Unavailable: " + ex.Message));
+        }
 
         var panel =
             new Panel(grid)

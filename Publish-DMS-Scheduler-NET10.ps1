@@ -44,7 +44,7 @@ try {
 
     Write-Host "Project: $project"
     Write-Host 'Publishing self-contained .NET 10 for Windows x64; trimming, single-file and ReadyToRun disabled.'
-    & $dotnet.Source publish $project '-c' 'Release' '-f' 'net10.0' '-r' 'win-x64' '--self-contained' 'true' '-p:TargetLatestRuntimePatch=true' '-p:PublishSingleFile=false' '-p:PublishTrimmed=false' '-p:PublishReadyToRun=false' '-p:UseAppHost=true' '-o' $publish
+    & $dotnet.Source publish $project '-c' 'Release' '-f' 'net10.0' '-p:DmsServerBuild=true' '-r' 'win-x64' '--self-contained' 'true' '-p:TargetLatestRuntimePatch=true' '-p:PublishSingleFile=false' '-p:PublishTrimmed=false' '-p:PublishReadyToRun=false' '-p:UseAppHost=true' '-o' $publish
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
     foreach ($name in @('DMS.Scheduler.exe','DMS.Scheduler.runtimeconfig.json','coreclr.dll','hostfxr.dll')) {

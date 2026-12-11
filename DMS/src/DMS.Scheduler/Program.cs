@@ -28,6 +28,9 @@ internal static class Program
         var settingsRepository =
             new SchedulerSettingsRepository();
 
+        if (args.Length > 0 && SchedulerCronConsole.IsCommand(args[0]))
+            return await SchedulerCronConsole.EntryAsync(args.Skip(1).ToArray(), settingsRepository);
+
         if (args.Length > 0)
         {
             return await SchedulerCli.ExecuteAsync(
