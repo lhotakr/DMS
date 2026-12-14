@@ -1,4 +1,4 @@
-using DMS.Core.Scheduling;
+﻿using DMS.Core.Scheduling;
 using DMS.Scheduler.Configuration;
 using DMS.Scheduler.Runtime;
 using DMS.Scheduler.Service;
@@ -96,6 +96,15 @@ internal sealed class SchedulerCronConsole(SchedulerSettings settings)
             case "version":
                 Require(args, 1, "version");
                 Console.WriteLine($"DMS Scheduler Cron console v1 | {typeof(SchedulerCronConsole).Assembly.GetName().Version} | {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}"); return 0;
+            case "diag":
+                if (args.Length == 2 && args[1].Equals("selftest", StringComparison.OrdinalIgnoreCase))
+                    return SchedulerReportDiagnostics.SelfTest();
+                Require(args, 1, "diag [selftest]");
+                return await SchedulerReportDiagnostics.RunAsync(settings);
+            case "probe":
+                if (args.Length < 2 || args.Length > 3)
+                    throw new ArgumentException("Usage: PROBE <id-or-name> [\"yyyy-MM-dd HH:mm\"]");
+                return await SchedulerReportDiagnostics.ProbeAsync(settings, Find(await JobsAsync(), args[1]), args.Length == 3 ? args[2] : null);
             case "status": case "heartbeat":
                 Require(args, 1, "status"); return Status();
             case "jobs": case "list":
@@ -155,7 +164,7 @@ internal sealed class SchedulerCronConsole(SchedulerSettings settings)
 
     private static void Help()
     {
-        Console.WriteLine("HELP / VERSION        Commands and runtime version\nSTATUS / HEARTBEAT    Shared scheduler snapshot and freshness\nLIST / JOBS           Configured jobs, IDs, cron and timezone\nINFO / JOB <id>       Job detail\nNEXT                  Next planned occurrence per enabled job\nQUEUE                 Waiting and running automatic jobs\nMISSED                Overdue queued and uncertain runs\nHISTORY [n]           Latest runs (including manual and archived)\nLOG [n]               Last shared log lines\nSETTINGS              Local settings (no secrets)\nDELIVERY              Configured delivery types and folders\nPATHS / CHECK         Read-only checks under your account\nEXEC <id> [--yes]     Run locally with existing job lock and history\nSERVICE STATUS        Local Windows service only\nSERVICE START|STOP|RESTART [--yes]  Local service control, requires permissions\nEXIT                  Leave interactive console");
+        Console.WriteLine("HELP / VERSION        Commands and runtime version\nSTATUS / HEARTBEAT    Shared scheduler snapshot and freshness\nLIST / JOBS           Configured jobs, IDs, cron and timezone\nINFO / JOB <id>       Job detail\nNEXT                  Next planned occurrence per enabled job\nQUEUE                 Waiting and running automatic jobs\nMISSED                Overdue queued and uncertain runs\nHISTORY [n]           Latest runs (including manual and archived)\nLOG [n]               Last shared log lines\nSETTINGS              Local settings (no secrets)\nDELIVERY              Configured delivery types and folders\nPATHS / CHECK         Read-only checks under your account\nDIAG [SELFTEST]       SQL / XLSX diagnostics; no delivery\nPROBE <id> [time]     Generate only, no delivery; time yyyy-MM-dd HH:mm\nEXEC <id> [--yes]     Run locally with existing job lock and history\nSERVICE STATUS        Local Windows service only\nSERVICE START|STOP|RESTART [--yes]  Local service control, requires permissions\nEXIT                  Leave interactive console");
         Console.WriteLine("Quote names containing spaces. One-shot: DMS.Scheduler.exe console status");
     }
 

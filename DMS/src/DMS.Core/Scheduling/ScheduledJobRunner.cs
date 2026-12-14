@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -281,14 +281,15 @@ public sealed class ScheduledJobRunner
             var finishedUtc =
                 DateTime.UtcNow;
 
-            Log(
-                $"JOB_FAIL Id={job.Id}; Error={ex.Message}");
+            var detail = SchedulerFailureDetails.Summary(ex);
+            Log($"JOB_FAIL Id={job.Id}; Error={detail}");
+            Log($"JOB_EXCEPTION Id={job.Id}; {SchedulerFailureDetails.Stack(ex)}");
 
             return ScheduledJobRunResult.Fail(
                 job.Id,
                 startedUtc,
                 finishedUtc,
-                ex.Message);
+                detail);
         }
     }
 

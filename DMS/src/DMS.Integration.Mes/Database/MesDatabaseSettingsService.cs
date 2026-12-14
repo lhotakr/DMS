@@ -43,6 +43,24 @@ public sealed class MesDatabaseSettingsService
         }
     }
 
+    // Service/diagnostic callers must not silently connect to a default SQL server.
+    public MesDatabaseConnectionSettings LoadRequired(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        try
+        {
+            var settings = JsonSerializer.Deserialize<MesDatabaseConnectionSettings>(
+                ReadSharedText(path), JsonOptions)
+                ?? throw new InvalidDataException("MES database settings are empty.");
+            settings.Normalize();
+            return settings;
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"Invalid MES database settings: {path}", ex);
+        }
+    }
+
     public void Save(
         string path,
         MesDatabaseConnectionSettings settings)

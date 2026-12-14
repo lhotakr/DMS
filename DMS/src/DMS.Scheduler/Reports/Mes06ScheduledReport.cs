@@ -23,11 +23,13 @@ public sealed class Mes06ScheduledReport : IDmsScheduledReport
 
     private readonly MesDatabaseConnectionSettings _settings;
     private readonly string _sapMaterialsFilePath;
+    private readonly Action<string>? _log;
 
     public Mes06ScheduledReport(
         MesDatabaseConnectionSettings settings,
-        string sapMaterialsFilePath)
+        string sapMaterialsFilePath, Action<string>? log = null)
     {
+        _log = log;
         _settings =
             settings;
 
@@ -58,6 +60,10 @@ public sealed class Mes06ScheduledReport : IDmsScheduledReport
                 $"Template '{template.Name}' belongs to source '{template.Source}', not MES06.");
         }
 
+        var stage = "ResolvePeriod";
+        try
+        {
+        _log?.Invoke($"MES06_STAGE Id={context.Job.Id}; Stage={stage}");
         var enrichment =
             new MesReportingEnrichmentService(
                 _settings);
@@ -69,6 +75,8 @@ public sealed class Mes06ScheduledReport : IDmsScheduledReport
                 context.ScheduledAtLocal,
                 cancellationToken);
 
+        stage = "CreateProviders";
+        _log?.Invoke($"MES06_STAGE Id={context.Job.Id}; Stage={stage}; From={period.From:O}; To={period.To:O}");
         var engine =
             new Mes06AutomationReportEngine(
                 _settings,
@@ -99,11 +107,15 @@ public sealed class Mes06ScheduledReport : IDmsScheduledReport
                     _settings.DefaultReportMaxRows
             };
 
+        stage = "ReadReportData";
+        _log?.Invoke($"MES06_STAGE Id={context.Job.Id}; Stage={stage}");
         var result =
             await engine.GenerateAsync(
                 request,
                 cancellationToken);
 
+        stage = "BuildWorkbook";
+        _log?.Invoke($"MES06_STAGE Id={context.Job.Id}; Stage={stage}; Rows={result.Rows.Count}");
         var workbook =
             BuildWorkbook(
                 result,
@@ -124,6 +136,12 @@ public sealed class Mes06ScheduledReport : IDmsScheduledReport
             RowCount =
                 result.Rows.Count
         };
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"MES06 Stage={stage}", ex);
+        }
     }
 
     private static async Task<(DateTime From, DateTime To)>

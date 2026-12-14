@@ -36,7 +36,7 @@ public static class SchedulerRuntimeFactory
 
         var mesSettings =
             new MesDatabaseSettingsService()
-                .Load(
+                .LoadRequired(
                     settings.MesDatabaseSettingsPath);
 
         if (!mesSettings.IsEnabled)
@@ -62,7 +62,7 @@ public static class SchedulerRuntimeFactory
             {
                 new Mes06ScheduledReport(
                     mesSettings,
-                    sapStoragePaths.SapMaterialsFilePath)
+                    sapStoragePaths.SapMaterialsFilePath, logger.Write)
             };
 
         // IMPORTANT:
