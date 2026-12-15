@@ -115,12 +115,44 @@ public sealed class DmsLocalizationService
 
         var json = File.ReadAllText(path);
 
-        return JsonSerializer.Deserialize<Dictionary<string, string>>(
-            json,
-            new JsonSerializerOptions
+        var values = JsonSerializer.Deserialize<Dictionary<string, string>>(
+            json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+            ?? new Dictionary<string, string>();
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in values)
+            result[pair.Key] = cultureName.Equals("cs-CZ", StringComparison.OrdinalIgnoreCase)
+                ? RepairCzechMojibake(pair.Value) : pair.Value;
+        return result;
+    }
+
+    // Strict conversion: never change a string when it cannot be decoded losslessly.
+    // Do not write the shared localization JSON automatically.
+    private static string RepairCzechMojibake(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return value;
+        static int Score(string s) => s.Count(c => "ÃÂÄÅâĂĹĽďż".Contains(c));
+        if (Score(value) == 0) return value;
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var utf8 = new System.Text.UTF8Encoding(false, true);
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var best = value;
+            foreach (var page in new[] { 1252, 1250, 28591 })
             {
-                PropertyNameCaseInsensitive = true
-            }) ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    var legacy = System.Text.Encoding.GetEncoding(page,
+                        System.Text.EncoderFallback.ExceptionFallback, System.Text.DecoderFallback.ExceptionFallback);
+                    var candidate = utf8.GetString(legacy.GetBytes(value));
+                    if (!candidate.Any(c => char.IsControl(c) && c != '\r' && c != '\n' && c != '\t')
+                        && !candidate.Contains('\uFFFD') && Score(candidate) < Score(best)) best = candidate;
+                }
+                catch (ArgumentException) { }
+            }
+            if (best == value) break;
+            value = best;
+        }
+        return value;
     }
 
     private string ResolveCulture(string? languageMode, string? userCultureName, string defaultCulture)

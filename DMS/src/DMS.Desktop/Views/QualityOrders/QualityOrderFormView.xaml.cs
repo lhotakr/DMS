@@ -138,6 +138,8 @@ public partial class QualityOrderFormView : UserControl, IDmsFunctionKeyHost
                     : $"{item.Code.Trim()} - {item.Name.Trim()}")
                 .Distinct(StringComparer.OrdinalIgnoreCase));
 
+        // Keep the stored value intact; an explicit selection is rendered by both themes.
+        _qualityClassOptions.Insert(0, string.Empty);
         CmbQualityClass.ItemsSource = _qualityClassOptions;
     }
 
@@ -292,8 +294,8 @@ public partial class QualityOrderFormView : UserControl, IDmsFunctionKeyHost
         SetQualityClassSelection(_model.QualityClass);
         DateStart.SelectedDate = _model.ProductionStart;
         DateEnd.SelectedDate = _model.ProductionEnd;
-        TxtOrderedQuantity.Text = _model.OrderedQuantity?.ToString() ?? string.Empty;
-        TxtProducedQuantity.Text = _model.ProducedQuantity?.ToString() ?? string.Empty;
+        TxtOrderedQuantity.Text = FormatQaQuantity(_model.OrderedQuantity);
+        TxtProducedQuantity.Text = FormatQaQuantity(_model.ProducedQuantity);
         TxtLabOrder.Text = _model.LabOrderNumber;
         TxtLorealLabOrder.Text = _model.LorealLabOrder;
         ChkLoreal.IsChecked = _model.Loreal;
@@ -326,6 +328,7 @@ public partial class QualityOrderFormView : UserControl, IDmsFunctionKeyHost
     private void LoadPrintVersionFromInput()
     {
         ClearWarning();
+        if (!ValidateQaQuantities()) return;
 
         var query = TxtPrintVersionInput.Text.Trim();
         var printVersion = _service.FindPrintVersion(query);
@@ -355,12 +358,14 @@ public partial class QualityOrderFormView : UserControl, IDmsFunctionKeyHost
         var currentStays = ChkStaysInHd.IsChecked == true;
         var currentReleased = _model.Released;
         var originalOrder = _model.OriginalOrder;
+        var mesOrderNumber = _model.MesOrderNumber2000;
         var currentOrderTasks = BuildOrderTasksFromRows();
 
         _model = _service.PrepareCreate(printVersion.FullPrintVersionNumber);
         _model.IsCreateMode = _createMode;
         _model.Released = currentReleased;
         _model.OriginalOrder = originalOrder;
+        _model.MesOrderNumber2000 = mesOrderNumber;
         _model.OrderTasks = currentOrderTasks;
         _model.OrderNumber = currentOrderNumber;
         _model.Notes = currentNotes;
@@ -421,6 +426,7 @@ public partial class QualityOrderFormView : UserControl, IDmsFunctionKeyHost
     private bool TrySave()
     {
         ClearWarning();
+        if (!ValidateQaQuantities()) return false;
 
         GridOrderTasks.CommitEdit(DataGridEditingUnit.Cell, true);
         GridOrderTasks.CommitEdit(DataGridEditingUnit.Row, true);
@@ -480,7 +486,7 @@ public partial class QualityOrderFormView : UserControl, IDmsFunctionKeyHost
         _model.SapMaterialNumber = TxtSapId.Text.Trim() == "-" ? string.Empty : TxtSapId.Text.Trim();
         _model.Machine = BuildSelectedMachineText();
         _model.ColorType = BuildSelectedColorTypeText();
-        _model.QualityClass = (CmbQualityClass.Text ?? string.Empty).Trim();
+        _model.QualityClass = (CmbQualityClass.SelectedItem as string ?? string.Empty).Trim();
         _model.ProductionStart = DateStart.SelectedDate;
         _model.ProductionEnd = DateEnd.SelectedDate;
         _model.OrderedQuantity = TryParseInt(TxtOrderedQuantity.Text);
@@ -734,7 +740,8 @@ public partial class QualityOrderFormView : UserControl, IDmsFunctionKeyHost
             CmbQualityClass.Items.Refresh();
         }
 
-        CmbQualityClass.Text = normalized;
+        CmbQualityClass.SelectedItem = _qualityClassOptions.FirstOrDefault(item =>
+            string.Equals(item, normalized, StringComparison.OrdinalIgnoreCase));
     }
 
     private void LogAudit(QualityOrder saved)
@@ -993,11 +1000,34 @@ public partial class QualityOrderFormView : UserControl, IDmsFunctionKeyHost
         };
     }
 
+    private static string FormatQaQuantity(int? value) => value?.ToString("N0",
+        System.Globalization.CultureInfo.GetCultureInfo("cs-CZ")) ?? string.Empty;
+
+    private bool ValidateQaQuantities()
+    {
+        foreach (var field in new[] { TxtOrderedQuantity, TxtProducedQuantity })
+        {
+            if (string.IsNullOrWhiteSpace(field.Text)) continue;
+            if (TryParseInt(field.Text) is int amount)
+            {
+                field.Text = FormatQaQuantity(amount);
+                continue;
+            }
+            ShowWarning(TOr("QO.Warning.InvalidQuantity", "Zadej celé nezáporné množství, např. 150 000."));
+            field.Focus();
+            return false;
+        }
+        return true;
+    }
+
     private static int? TryParseInt(string? value)
     {
-        return int.TryParse(value?.Trim(), out var result)
-            ? result
-            : null;
+        var text = value?.Trim() ?? string.Empty;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(text,
+            @"^(?:[0-9]+|[0-9]{1,3}(?:[ \u00A0\u202F][0-9]{3})+)$")) return null;
+        text = new string(text.Where(c => !char.IsWhiteSpace(c)).ToArray());
+        return int.TryParse(text, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var result) ? result : null;
     }
 
     private static string FormatDate(DateTime? date)

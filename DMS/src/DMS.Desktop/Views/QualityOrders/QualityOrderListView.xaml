@@ -269,8 +269,8 @@
                 <DataGridTextColumn x:Name="ColStart" Binding="{Binding ProductionStartText}" Width="95" MinWidth="90" ElementStyle="{StaticResource QO05CellTextBlockStyle}"/>
                 <DataGridTextColumn x:Name="ColEnd" Binding="{Binding ProductionEndText}" Width="95" MinWidth="90" ElementStyle="{StaticResource QO05CellTextBlockStyle}"/>
                 <DataGridTextColumn x:Name="ColCreatedAt" Binding="{Binding CreatedAtText}" Width="135" MinWidth="125" ElementStyle="{StaticResource QO05CellTextBlockStyle}"/>
-                <DataGridTextColumn x:Name="ColOrdered" Binding="{Binding OrderedQuantity}" Width="95" MinWidth="90" ElementStyle="{StaticResource QO05CellTextBlockStyle}"/>
-                <DataGridTextColumn x:Name="ColProduced" Binding="{Binding ProducedQuantity}" Width="95" MinWidth="90" ElementStyle="{StaticResource QO05CellTextBlockStyle}"/>
+                <DataGridTextColumn x:Name="ColOrdered" Binding="{Binding OrderedQuantity, StringFormat=N0, ConverterCulture=cs-CZ}" Width="95" MinWidth="90" ElementStyle="{StaticResource QO05CellTextBlockStyle}"/>
+                <DataGridTextColumn x:Name="ColProduced" Binding="{Binding ProducedQuantity, StringFormat=N0, ConverterCulture=cs-CZ}" Width="95" MinWidth="90" ElementStyle="{StaticResource QO05CellTextBlockStyle}"/>
                 <DataGridTextColumn x:Name="ColColor" Binding="{Binding ColorType}" Width="135" MinWidth="115" ElementStyle="{StaticResource QO05CellTextBlockStyle}"/>
                 <DataGridTextColumn x:Name="ColQualityClass" Binding="{Binding QualityClass}" Width="85" MinWidth="80" ElementStyle="{StaticResource QO05CellTextBlockStyle}"/>
                 <DataGridTextColumn x:Name="ColLoreal" Binding="{Binding LorealText}" Width="80" MinWidth="75" ElementStyle="{StaticResource QO05CellTextBlockStyle}"/>

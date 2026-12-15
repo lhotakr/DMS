@@ -85,6 +85,7 @@ public sealed class MesQaRegistrationWindow : Window
             Header = L(key, fallback),
             Binding = new Binding(property)
             {
+                ConverterCulture = property == "TargetQuantity" ? System.Globalization.CultureInfo.GetCultureInfo("cs-CZ") : null,
                 StringFormat = property == "TargetQuantity" ? "N0" :
                     property == "RegisteredAt" ? "dd.MM.yyyy HH:mm" : null,
                 Converter = property == "Status" ? new RegistrationStatusConverter(this) : null
@@ -207,21 +208,22 @@ public sealed class MesQaRegistrationWindow : Window
             DmsConfirmDialog.ShowInfo(this, "QA", L("QO.MES.AcceptFailed", "Převzetí selhalo: ") + ex.Message);
         }
     }
-    // QA and MES occasionally omit the optional leading 01. Never select a
-    // version by string resemblance alone when several candidates exist.
-    private static string CanonicalVersion(string? value) =>
-        new string((value ?? string.Empty)
-            .Where(c => c != '.' && c != ' ' && c != '-')
-            .ToArray()).ToUpperInvariant();
+    // MES: 14393.103.99028 -> QA: 0114393103.99028.
+    // Preserve leading zeros; no numeric conversion or fuzzy matching.
+    private static string CanonicalVersion(string? value)
+    {
+        var raw = value?.Trim() ?? string.Empty;
+        var mes = System.Text.RegularExpressions.Regex.Match(raw,
+            @"^(?:01)?([0-9]{5})\.([0-9]{3})\.([0-9]{5})$");
+        if (mes.Success) return "01" + mes.Groups[1].Value + mes.Groups[2].Value + "." + mes.Groups[3].Value;
+        if (System.Text.RegularExpressions.Regex.IsMatch(raw, @"^01[0-9]{8}\.[0-9]{5}$")) return raw;
+        return string.Empty;
+    }
 
     private static bool SamePrintVersion(string? left, string? right)
     {
         var a = CanonicalVersion(left);
-        var b = CanonicalVersion(right);
-        if (a.Length == 0 || b.Length == 0) return false;
-        return a == b ||
-            (a.StartsWith("01", StringComparison.Ordinal) && a.Substring(2) == b) ||
-            (b.StartsWith("01", StringComparison.Ordinal) && b.Substring(2) == a);
+        return a.Length != 0 && a == CanonicalVersion(right);
     }
 
     private static string CanonicalSap(string? value)
@@ -240,32 +242,29 @@ public sealed class MesQaRegistrationWindow : Window
     {
         var all = _repository.LoadPrintVersions()
             .Where(x => !string.IsNullOrWhiteSpace(x.FullPrintVersionNumber))
-            .GroupBy(x => x.FullPrintVersionNumber, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First()).ToList();
+            .ToList();
         var sap = CanonicalSap(row.SapMaterialNumber);
         var mesCode = row.MesProductCode;
 
-        // Prefer exact SAP identity; use print-version code to disambiguate SAP
-        // materials that have more than one print version.
-        var sapMatches = sap.Length == 0 ? new List<QualityPrintVersion>() :
-            all.Where(x => CanonicalSap(x.SapMaterialNumber) == sap).ToList();
-        var candidates = sapMatches.Count > 0 ? sapMatches : all;
-        var codeMatches = candidates.Where(x =>
-            SamePrintVersion(x.FullPrintVersionNumber, mesCode) ||
-            SamePrintVersion(x.LegacyArticleNumber, mesCode)).ToList();
-
+        if (CanonicalVersion(mesCode).Length == 0)
+            throw new InvalidOperationException(L("QO.MES.InvalidBaanFormat",
+                "Neplatné nebo chybějící Baan číslo MES. Převzetí zastaveno: ") + mesCode);
+        var codeMatches = all.Where(x => SamePrintVersion(x.FullPrintVersionNumber, mesCode)).ToList();
+        // SAP can disambiguate duplicate representations, but must never override a conflicting Baan code.
+        if (sap.Length > 0)
+        {
+            var exactSap = codeMatches.Where(x => CanonicalSap(x.SapMaterialNumber) == sap).ToList();
+            if (exactSap.Count > 0) codeMatches = exactSap;
+            else if (codeMatches.Any(x => CanonicalSap(x.SapMaterialNumber).Length > 0))
+                throw new InvalidOperationException(L("QO.MES.SapMismatch",
+                    "Baan číslo odpovídá, ale SAP artikl nesouhlasí. Převzetí zastaveno."));
+        }
         if (codeMatches.Count == 1) return codeMatches[0];
         if (codeMatches.Count > 1)
             throw new InvalidOperationException(L("QO.MES.AutoVersionAmbiguous",
                 "Bylo nalezeno více tiskových verzí. Převzetí bylo zastaveno."));
-        // If the SAP material is unique in QA, MES product formatting does not
-        // invalidate the otherwise unambiguous material identity.
-        if (sapMatches.Count == 1) return sapMatches[0];
-        if (sapMatches.Count > 1)
-            throw new InvalidOperationException(L("QO.MES.MultipleSapVersions",
-                "SAP artikl má více tiskových verzí. Upřesni evidenci QA."));
         throw new InvalidOperationException(L("QO.MES.AutoVersionMissing",
-            "Nebyla nalezena odpovídající tisková verze podle SAP čísla ani kódu MES."));
+            "Nebyla nalezena odpovídající tisková verze podle Baan čísla: ") + CanonicalVersion(mesCode));
     }
 
     private void UpdateDetectedPrintVersion()

@@ -28,6 +28,7 @@ public partial class QualityOrderListView
         if (_mesLiveReady) return;
         _mesLiveReady = true;
         _mesLiveConfigRoot = configurationRoot;
+        ConfigureMesQueueSync();
         AddLiveColumn("QO.MES.LiveStatus", "Stav MES", "status", 105);
         AddLiveColumn("QO.MES.LiveTarget", "Plán MES", "target", 100);
         AddLiveColumn("QO.MES.LiveGood", "OK MES", "good", 90);

@@ -97,6 +97,35 @@ public sealed class MesQaRegistrationStore
         });
     }
 
+    public IReadOnlyList<MesQaRegistration> RegisterMissing(IEnumerable<MesQaRegistration> candidates)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        var incoming = candidates.ToList();
+        if (incoming.Count == 0) return Array.Empty<MesQaRegistration>();
+        return InExclusiveLock(rows =>
+        {
+            var known = new HashSet<string>(rows.Select(x => x.Order2000.Trim()), StringComparer.OrdinalIgnoreCase);
+            var created = new List<MesQaRegistration>();
+            foreach (var candidate in incoming)
+            {
+                var order = candidate.Order2000?.Trim() ?? string.Empty;
+                if (order.Length == 0 || candidate.TargetQuantity <= 0 ||
+                    candidate.TargetQuantity > int.MaxValue || decimal.Truncate(candidate.TargetQuantity) != candidate.TargetQuantity ||
+                    !known.Add(order)) continue;
+                var request = new MesQaRegistration
+                {
+                    Order2000 = order, SapMaterialNumber = candidate.SapMaterialNumber?.Trim() ?? "",
+                    MesProductCode = candidate.MesProductCode?.Trim() ?? "",
+                    TargetQuantity = candidate.TargetQuantity, RegisteredBy = candidate.RegisteredBy,
+                    RegisteredAt = DateTime.Now, Status = "Pending"
+                };
+                rows.Add(request);
+                created.Add(request);
+            }
+            return (IReadOnlyList<MesQaRegistration>)created;
+        });
+    }
+
     public void MarkAccepted(string order2000, string order9200, string user)
     {
         if (string.IsNullOrWhiteSpace(order9200)) throw new ArgumentException("Order 9200 is required.");
