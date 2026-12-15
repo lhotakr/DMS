@@ -1,17 +1,40 @@
 <!-- dms-topic: GUIDE-QUALITY -->
 <!-- dms-category: Uživatelská příručka -->
 <!-- dms-order: 40 -->
-# Quality – základní workflow
+# Quality – pracovní postup zakázek
 
-Quality modul sdružuje kmenová Quality data, tiskové verze, Quality úkoly a Quality zakázky.
+Quality modul spojuje kmenová data kvality, tiskové verze, výrobní zakázky a úkoly. DMS načítá výrobní údaje z FASTEC MES; kontrolu kvality a uvolnění zakázky provádí pracovník QA.
 
-## Typický postup zakázky
-1. Otevřete [QO01](dms:QO01) a založte Quality zakázku.
-2. DMS převezme data tiskové verze a vytvoří výchozí zakázkové úkoly, například **Laborka**.
-3. Zakázku lze měnit v [QO02](dms:QO02).
-4. Přehled zakázek je v [QO05](dms:QO05).
-5. Úkoly tiskových verzí i zakázek jsou společně v [QATASK](dms:QATASK).
-6. Uvolnění nebo blokování zakázky řeší [QO06](dms:QO06).
+## Dvě čísla zakázky
+- **9200** – číslo zakázky vedené v QA. Používá se pro otevření zakázky v QO02, QO03 a QO06.
+- **2000** – číslo výrobní zakázky z MES. Po přiřazení umožňuje sledovat stav výroby a množství.
+- Obě čísla ověřte podle plánování. Číslo 9200 nelze odvodit z čísla 2000.
 
-## Nastavení
-Výchozí Quality hodnoty a výchozí úkoly zakázek se spravují v [QASET](dms:QASET).
+## A. Zakázka je nejprve v MES
+1. Otevřete [QO05](dms:QO05). Nové nearchivované zakázky se načítají automaticky při otevření, obnovení tlačítkem a každých 15 minut, dokud je přehled otevřený.
+2. Zvolte **Převzít z MES** a vyberte čekající registraci podle čísla 2000.
+3. Zkontrolujte rozpoznanou tiskovou verzi, SAP artikl a cílové množství MES. Zadejte číslo 9200 z plánování.
+4. Zvolte **Převzít do QA** a potvrďte zobrazené údaje. DMS založí QA zakázku nebo doplní vazbu do odpovídající existující zakázky.
+5. V [QO02](dms:QO02) doplňte údaje kvality a úkoly; v [QO03](dms:QO03) lze vše zkontrolovat bez editace.
+
+## B. Kvalita zná nejprve číslo 9200
+1. Otevřete [QO01](dms:QO01), zadejte číslo 9200 a načtěte správnou tiskovou verzi.
+2. Doplňte známé údaje a uložte zakázku. Pokud číslo 2000 ještě není dostupné, založení bez vazby je možné.
+3. Jakmile je odpovídající výrobní zakázka v MES, otevřete [QO05](dms:QO05), zvolte **Převzít z MES**, vyberte registraci a zadejte stejné číslo 9200. DMS ověří tiskovou verzi a nabídne potvrzení při rozdílném množství.
+4. Nevytvářejte druhou QA zakázku pro tentýž výrobní příkaz.
+
+## Tisková verze a Baan
+MES může používat například `14393.103.99028`, zatímco QA eviduje `0114393103.99028`. DMS rozpoznává odpovídající formát. Pokud tisková verze chybí, je nejednoznačná nebo neodpovídá evidovanému SAP artiklu, převzetí se zastaví. Nesrovnalost řešte v kmenových datech, nikoli náhradní zakázkou.
+
+## Práce po založení
+- [QO02](dms:QO02) – upravte údaje, třídu kvality, termíny, poznámky a úkoly.
+- [QATASK](dms:QATASK) – sledujte úkoly tiskových verzí i jednotlivých zakázek.
+- [QO05](dms:QO05) – sledujte stav QA a dostupné údaje MES: stav výroby, plán, OK a NOK.
+- [QO06](dms:QO06) – uvolněte nebo zablokujte zakázku po provedení požadovaných kontrol. Stav výroby MES není schválením kvality.
+
+## Nastavení a řešení potíží
+Kmenová data a tiskové verze spravujte v [QA00](dms:QA00) a [QA05](dms:QA05). Číselníky a výchozí zakázkové úkoly (například Laborka) spravujte v [QASET](dms:QASET).
+
+Při výpadku MES mohou zůstat dostupné stávající QA záznamy; údaje o výrobě mohou být zastaralé. Sledujte hlášení o synchronizaci. Při neshodě množství nebo neúspěšném převzetí nejdříve ověřte existující vazbu a teprve poté opakujte akci. Změny QA a registrace jsou auditovány; oprávnění uživatelé je mohou dohledat v [LOG03](dms:LOG03).
+
+**F1** otevře nápovědu aktuální transakce, pokud je povolena v nastavení uživatele.
