@@ -18,10 +18,14 @@ The Quality module connects quality master data, print versions, production orde
 5. Complete quality information and tasks in [QO02](dms:QO02), or review the record without editing in [QO03](dms:QO03).
 
 ## B. QA receives the 9200 number first
-1. Open [QO01](dms:QO01), enter the 9200 order number and load the correct print version.
-2. Complete known information and save. An order can be created without an MES link if the 2000 number is not yet available.
-3. When the production order becomes available in MES, open [QO05](dms:QO05), select the pending MES registration and enter the same 9200 number. DMS checks the print version and asks for confirmation if the quantities differ.
-4. Do not create a second QA order for the same production order.
+1. Open [QO01](dms:QO01) and enter the plant 9200 order number from planning.
+2. Click **Accept from MES** beneath the order number. The plant 9200 number is prefilled and locked in the dialog.
+3. Select a pending 2000 registration. If it is missing, enter the exact plant 2000 number and click **Load from MES**. DMS reads current production data and creates a pending registration if necessary.
+4. Verify the Baan/print version, SAP material and target quantity. Accept into QA and confirm. This saves the order from MES data and opens [QO02](dms:QO02) for further edits. Unsaved values in the original form are not carried over by this alternative creation path.
+5. If the 2000 number is not yet known, create the QA order normally with F8 and add the link later using the same button in QO02 or the QO05 workflow. Save any pending form edits before accepting from QO02.
+
+## Assign an order from the production overview
+In [ORD10](dms:ORD10), find the plant 2000 order. In the QA column, select Register or Pending QA, enter the 9200 number and confirm acceptance. For an already linked order, Open QA opens the existing record. [MESORD](dms:MESORD) displays the linked plant 9200 number in the production details; it does not create the link.
 
 ## Print version and Baan number
 MES may use `14393.103.99028`, whereas QA uses `0114393103.99028`. DMS recognizes the corresponding format. Acceptance stops if a print version cannot be resolved uniquely or conflicts with the recorded SAP material. Correct the master data instead of creating a substitute order.

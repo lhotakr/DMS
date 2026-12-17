@@ -18,10 +18,14 @@ Quality modul spojuje kmenová data kvality, tiskové verze, výrobní zakázky 
 5. V [QO02](dms:QO02) doplňte údaje kvality a úkoly; v [QO03](dms:QO03) lze vše zkontrolovat bez editace.
 
 ## B. Kvalita zná nejprve číslo 9200
-1. Otevřete [QO01](dms:QO01), zadejte číslo 9200 a načtěte správnou tiskovou verzi.
-2. Doplňte známé údaje a uložte zakázku. Pokud číslo 2000 ještě není dostupné, založení bez vazby je možné.
-3. Jakmile je odpovídající výrobní zakázka v MES, otevřete [QO05](dms:QO05), zvolte **Převzít z MES**, vyberte registraci a zadejte stejné číslo 9200. DMS ověří tiskovou verzi a nabídne potvrzení při rozdílném množství.
-4. Nevytvářejte druhou QA zakázku pro tentýž výrobní příkaz.
+1. Otevřete [QO01](dms:QO01) a zadejte číslo 9200 z plánování.
+2. Pod číslem zakázky klikněte na **Převzít z MES**. Číslo 9200 je v dialogu předvyplněné a nelze je změnit.
+3. Vyberte čekající registraci 2000. Pokud v seznamu není, zadejte přesné číslo 2000 a klikněte na **Načíst z MES**. DMS načte aktuální výrobní údaje a založí čekající registraci, pokud ještě neexistuje.
+4. Zkontrolujte Baan/tiskovou verzi, SAP artikl a množství. Klikněte na **Převzít do QA** a potvrďte. Tím se zakázka uloží přímo z údajů MES a otevře se [QO02](dms:QO02) pro doplnění ostatních údajů. Neuložené údaje původního formuláře se do tohoto alternativního založení nepřenášejí.
+5. Pokud číslo 2000 ještě není známé, založte zakázku běžně přes QO01 (F8) a vazbu doplňte později stejným tlačítkem v QO02, případně přes QO05. Před převzetím z QO02 uložte případné rozpracované změny.
+
+## Přidělení zakázky z přehledu výroby
+V [ORD10](dms:ORD10) najděte výrobní zakázku 2000. Ve sloupci QA zvolte **Registrovat** nebo **Čeká na QA**, doplňte číslo 9200 a potvrďte převzetí. U již propojené zakázky slouží akce **Otevřít QA** k otevření existujícího záznamu. [MESORD](dms:MESORD) zobrazuje přiřazené číslo 9200 v detailu výroby; vazba se tam přímo nevytváří.
 
 ## Tisková verze a Baan
 MES může používat například `14393.103.99028`, zatímco QA eviduje `0114393103.99028`. DMS rozpoznává odpovídající formát. Pokud tisková verze chybí, je nejednoznačná nebo neodpovídá evidovanému SAP artiklu, převzetí se zastaví. Nesrovnalost řešte v kmenových datech, nikoli náhradní zakázkou.

@@ -254,6 +254,17 @@ public sealed class QualityOrderMaintenanceService
         }
 
         var original = index >= 0 ? orders[index] : null;
+        var incomingMes = Normalize(model.MesOrderNumber2000);
+        var previousMes = Normalize(original?.MesOrderNumber2000);
+        // Ordinary edits keep the existing link. A new link must not duplicate or replace one.
+        if (incomingMes.Length > 0 && !string.Equals(incomingMes, previousMes, StringComparison.OrdinalIgnoreCase))
+        {
+            if (previousMes.Length > 0)
+                return QualityOrderSaveResult.Fail("QA order is already linked to a different MES order.");
+            if (orders.Any(o => !string.Equals(o.OrderNumber, normalizedOrderNumber, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(Normalize(o.MesOrderNumber2000), incomingMes, StringComparison.OrdinalIgnoreCase)))
+                return QualityOrderSaveResult.Fail("MES order is already linked to another QA order.");
+        }
         var now = DateTime.Now;
         var isCreate = original is null;
 

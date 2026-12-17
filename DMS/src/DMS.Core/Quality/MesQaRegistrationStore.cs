@@ -126,6 +126,39 @@ public sealed class MesQaRegistrationStore
         });
     }
 
+    // Validate the pending registration and perform the QA write before changing its state.
+    // Queue locking serializes acceptances, but separate JSON files are not a database transaction.
+    public void AcceptWithSave(MesQaRegistration expected, string order9200, string user, Action saveQuality)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(saveQuality);
+        if (string.IsNullOrWhiteSpace(expected.Order2000) || string.IsNullOrWhiteSpace(order9200))
+            throw new ArgumentException("Both order numbers are required.");
+        var number = order9200.Trim();
+        InExclusiveLock(rows =>
+        {
+            var item = rows.SingleOrDefault(x => string.Equals(x.Order2000.Trim(), expected.Order2000.Trim(), StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException("MES registration was not found.");
+            if (item.Status != "Pending")
+                throw new InvalidOperationException("MES registration is no longer pending. Refresh the queue.");
+            if (!string.IsNullOrWhiteSpace(item.Order9200) && !string.Equals(item.Order9200.Trim(), number, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("MES registration references a different QA order.");
+            if (rows.Any(x => !ReferenceEquals(x, item) &&
+                string.Equals(x.Order9200?.Trim(), number, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Order 9200 is already linked to another MES order.");
+            if (item.TargetQuantity != expected.TargetQuantity ||
+                !string.Equals(item.SapMaterialNumber?.Trim(), expected.SapMaterialNumber?.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(item.MesProductCode?.Trim(), expected.MesProductCode?.Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("MES registration changed. Refresh and confirm again.");
+            saveQuality();
+            item.Order9200 = number;
+            item.Status = "Accepted";
+            item.AcceptedBy = user;
+            item.AcceptedAt = DateTime.Now;
+            return 0;
+        });
+    }
+
     public void MarkAccepted(string order2000, string order9200, string user)
     {
         if (string.IsNullOrWhiteSpace(order9200)) throw new ArgumentException("Order 9200 is required.");

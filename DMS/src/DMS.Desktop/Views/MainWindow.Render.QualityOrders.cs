@@ -17,6 +17,7 @@ public partial class MainWindow
             translate: key => T(key),
             translateFormat: (key, args) => T(key, args));
 
+        view.ConfigureMesAssignment(_appSettings.ConfigurationRootPath, _localizationService.ActiveCulture);
         view.TransactionRequested += ExecuteTransactionFromView;
         WorkspacePanel.Children.Add(view);
 
@@ -50,6 +51,7 @@ public partial class MainWindow
             translate: key => T(key),
             translateFormat: (key, args) => T(key, args));
 
+        view.ConfigureMesAssignment(_appSettings.ConfigurationRootPath, _localizationService.ActiveCulture);
         view.TransactionRequested += ExecuteTransactionFromView;
         WorkspacePanel.Children.Add(view);
 
