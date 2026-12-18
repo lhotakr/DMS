@@ -110,7 +110,8 @@ public sealed partial class MesOrderHistoryView
     {
         var stack = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
         var selection = _operationSelector.SelectedItem as OperationChoice;
-        var totals = _mesordTimeSnapshot?.Calculate(selection?.Code, selection?.Workcenter);
+        var totals = _mesordTimeRules == null ? null :
+            _mesordTimeSnapshot?.Calculate(selection?.Code, selection?.Workcenter, _mesordTimeRules);
         void Add(string caption, double? hours, string unit)
         {
             var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
@@ -129,6 +130,8 @@ public sealed partial class MesOrderHistoryView
         Add("Doba produkce", totals?.ProductionHours, "h");
         Add("Doba prostoje", totals?.DowntimeHours, "h");
         Add("Člověkohodiny", totals?.PersonHours, MesordText("člh"));
+        if (_mesordTimeRules == null)
+            stack.Children.Add(Label("Časový souhrn: společné nastavení nelze načíst.", 12));
         if (totals?.IncompleteAvailability == true)
             stack.Children.Add(Label("Časový souhrn: neúplná nebo rozporná data FASTEC.", 12));
         return Card(stack);

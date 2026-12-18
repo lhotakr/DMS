@@ -246,6 +246,7 @@ public sealed partial class MesOrderHistoryView
             _analyticsErrors.Add(MesordText("Časový souhrn: data nejsou dostupná."));
             _logger.Error("MESORD order time summary load failed.", ex);
         }
+        await Task.Run(LoadMesordTimeRules);
         _dataLoaded = true;
         _logger.Info($"MESORD DATA_LOADED: Order={_orderNumber}; From={_analyticsFrom:O}; To={_analyticsTo:O}; " +
             $"Shifts={_mesordShiftEventsV61.Count}; Production={_allProduction.Count}; " +
@@ -312,6 +313,9 @@ public sealed partial class MesOrderHistoryView
         // ComboBox must be detached from its old parent before reparenting.
         if (_operationSelector.Parent is Panel parent) parent.Children.Remove(_operationSelector);
         header.Children.Add(_operationSelector);
+        var timeSettingsButton = new Button { Content = MesordText("Nastavení sestavy"), Margin = new Thickness(12, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4) };
+        timeSettingsButton.Click += (_, _) => OpenMesordTimeRules();
+        header.Children.Add(timeSettingsButton);
         _analyticsPanel.Children.Add(Card(header));
         AddExportControlsV6();
 

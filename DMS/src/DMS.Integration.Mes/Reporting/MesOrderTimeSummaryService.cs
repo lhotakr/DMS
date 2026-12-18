@@ -20,7 +20,7 @@ public sealed class MesOrderTimeSummaryService
 
     internal readonly record struct Interval(DateTime Start, DateTime End);
     internal sealed record State(string MesId, string Workcenter, string Operation, Interval Time,
-        int? Availability, bool Setup);
+        int? Availability, string Name, bool Replacement);
     internal sealed record Person(string MesId, string Workcenter, string Operation, string Code, Interval Time);
 
     public sealed record Totals(double? ProductionHours, double? DowntimeHours,
@@ -37,27 +37,29 @@ public sealed class MesOrderTimeSummaryService
             _people = people;
         }
 
-        public Totals Calculate(string? operationCode = null, string? workcenter = null)
+        public IReadOnlyList<string> StateNames => _states.Select(s => s.Name)
+            .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(s => s, StringComparer.CurrentCultureIgnoreCase).ToArray();
+
+        public Totals Calculate(string? operationCode = null, string? workcenter = null,
+            MesOrderTimeSummarySettings? rules = null)
         {
+            rules = (rules ?? new MesOrderTimeSummarySettings()).Validated();
             bool Fits(string op, string wc) => string.IsNullOrEmpty(operationCode) ||
                 (string.Equals(op, operationCode, StringComparison.OrdinalIgnoreCase) &&
                  string.Equals(wc, workcenter, StringComparison.OrdinalIgnoreCase));
 
-            var states = _states.Where(s => Fits(s.Operation, s.Workcenter)).ToList();
+            var states = _states.Where(s => Fits(s.Operation, s.Workcenter) && !s.Replacement).ToList();
             var people = _people.Where(p => Fits(p.Operation, p.Workcenter)).ToList();
-            if (states.Count == 0) return new Totals(null, null, null, false);
 
-            // Verified in FASTEC: 1 = Utilization, 2 = Failure, 3 = Planned shutdown.
-            bool Production(State s) => s.Availability is 1 or 3;
-            bool Failure(State s) => s.Availability == 2;
-
+            bool Production(State s) => s.Availability is int code && rules.ProductionAvailabilityCodes.Contains(code);
+            bool Failure(State s) => s.Availability is int code && rules.DowntimeAvailabilityCodes.Contains(code);
             double MachineHours(Func<State, bool> predicate) => states
                 .Where(predicate)
                 .GroupBy(s => s.Workcenter, StringComparer.OrdinalIgnoreCase)
                 .Sum(g => Merge(g.Select(s => s.Time)).Sum(i => (i.End - i.Start).TotalHours));
 
-            // Unknown classification, no verified code at all, or contradictory
-            // overlapping categories must not be presented as complete data.
+            // Unassigned *known* groups are deliberately omitted, not an error.
             bool incomplete = states.Any(s => s.Availability is not (1 or 2 or 3));
             foreach (var group in states.GroupBy(s => s.Workcenter, StringComparer.OrdinalIgnoreCase))
             {
@@ -67,28 +69,37 @@ public sealed class MesOrderTimeSummaryService
                     incomplete = true;
             }
 
-            // Match historical personnel assignments to the exact MES fact interval;
-            // setup/failure/unknown intervals are not production personnel time.
-            // Subtract setup even if a duplicate overlapping state says production.
-            var productiveByMes = states.GroupBy(s => s.MesId, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => Subtract(
-                    Merge(g.Where(s => Production(s) && !s.Setup).Select(s => s.Time)),
-                    Merge(g.Where(s => s.Setup || !Production(s)).Select(s => s.Time))),
-                    StringComparer.OrdinalIgnoreCase);
+            // Personnel intervals are already clipped to the exact order and MES fact.
+            // Exclude only the configured state names on that same workcenter. Never
+            // restrict personnel to productive availability or infer exclusions from IsSetup.
+            // Include the other operation facts of the same order on that workcenter,
+            // so overlapping state vectors cannot conceal a configured exclusion.
+            var excludedNames = new HashSet<string>(rules.ExcludedPersonStateNames, StringComparer.OrdinalIgnoreCase);
+            var excludedByWorkcenter = _states.Where(s => excludedNames.Contains(s.Name.Trim()))
+                .GroupBy(s => s.Workcenter, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => Merge(g.Select(s => s.Time)), StringComparer.OrdinalIgnoreCase);
+            var knownByWorkcenter = _states.Where(s => !string.IsNullOrWhiteSpace(s.Name))
+                .GroupBy(s => s.Workcenter, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => Merge(g.Select(s => s.Time)), StringComparer.OrdinalIgnoreCase);
+
+            // State gaps do not discard valid logins, but their exclusions cannot be verified.
+            if (excludedNames.Count > 0 && people.Any(p =>
+                !knownByWorkcenter.TryGetValue(p.Workcenter, out var coverage) ||
+                Subtract(new List<Interval> { p.Time }, coverage).Count > 0))
+                incomplete = true;
+
             var personHours = people.GroupBy(p => p.Code, StringComparer.OrdinalIgnoreCase)
                 .Sum(g => Merge(g.SelectMany(p =>
-                    productiveByMes.TryGetValue(p.MesId, out var ranges)
-                        ? ranges.Select(r => Intersect(p.Time, r))
-                        : Enumerable.Empty<Interval>()))
+                    excludedByWorkcenter.TryGetValue(p.Workcenter, out var excluded)
+                        ? Subtract(new List<Interval> { p.Time }, excluded)
+                        : new List<Interval> { p.Time }))
                     .Sum(i => (i.End - i.Start).TotalHours));
 
             bool hasKnown = states.Any(s => s.Availability is 1 or 2 or 3);
-            bool hasMatchedPeople = people.Any(p => productiveByMes.ContainsKey(p.MesId));
-            if (people.Any(p => !productiveByMes.ContainsKey(p.MesId))) incomplete = true;
-            // Do not silently display a fabricated zero when source data is absent.
+            // No personnel records remains unavailable rather than a fabricated zero.
             return new Totals(hasKnown ? MachineHours(Production) : null,
                 hasKnown ? MachineHours(Failure) : null,
-                hasKnown && hasMatchedPeople ? personHours : null, incomplete);
+                people.Count > 0 ? personHours : null, incomplete);
         }
     }
 
@@ -132,9 +143,6 @@ public sealed class MesOrderTimeSummaryService
         new string(value.Normalize(NormalizationForm.FormD)
             .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
             .ToArray()).Trim().ToLowerInvariant();
-
-    private static bool IsSetup(string name, bool setupFlag) => setupFlag ||
-        Normalize(name) == "prestavba na novou zakazku";
 
     private static bool IsReplacement(params string[] values) => values.Any(v =>
     {
@@ -207,10 +215,10 @@ public sealed class MesOrderTimeSummaryService
         {
             if (reader.IsDBNull(3) || reader.IsDBNull(5)) continue;
             var time = Clip(3, 4, 5, 6);
-            if (time.End <= time.Start || IsReplacement(Text(8), Text(10), Text(11))) continue;
+            if (time.End <= time.Start) continue;
             int? availability = reader.IsDBNull(7) ? null : Convert.ToInt32(reader.GetValue(7));
-            bool setup = IsSetup(Text(8), !reader.IsDBNull(9) && Convert.ToBoolean(reader.GetValue(9)));
-            states.Add(new State(Text(0), Text(1), Text(2), time, availability, setup));
+            bool replacement = IsReplacement(Text(8), Text(10), Text(11));
+            states.Add(new State(Text(0), Text(1), Text(2), time, availability, Text(8), replacement));
         }
 
         if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))

@@ -28,9 +28,10 @@ public sealed partial class MesOrderHistoryView : UserControl
 
     public MesOrderHistoryView(string orderNumber, string configurationRootPath, DmsLogger logger,
         string? userDisplayName = null, Func<string,string>? translate = null,
-        string? selectedCulture = null, string? dataRootPath = null)
+        string? selectedCulture = null, string? dataRootPath = null, bool canEditReportSettings = false)
     {
         _mesordDataRoot = dataRootPath ?? configurationRootPath;
+        _canEditTimeRules = canEditReportSettings;
         _mesordUserDisplayName = userDisplayName ?? string.Empty;
         _mesordTranslator = translate;
         _mesordCulture = string.IsNullOrWhiteSpace(selectedCulture)

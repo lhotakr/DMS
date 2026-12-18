@@ -12,7 +12,8 @@ public partial class MainWindow
         WorkspacePanel.Children.Add(new DMS.Desktop.Views.Orders.MesOrderHistoryView(
             orderNumber, _appSettings.ConfigurationRootPath, _logger,
             _currentUser.DisplayName, key => T(key), _localizationService.ActiveCulture,
-            dataRootPath: GetDmsDataRootPath()));
+            dataRootPath: GetDmsDataRootPath(),
+            canEditReportSettings: UserCanExecuteTransaction("MESSET", out _)));
         ResetWorkspaceScroll();
     }
     private void RenderOrderOverview()
