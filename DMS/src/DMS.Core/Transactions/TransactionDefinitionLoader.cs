@@ -8,7 +8,9 @@ namespace DMS.Core.Transactions;
 /// </summary>
 public sealed class TransactionDefinitionLoader
 {
-    public IReadOnlyList<TransactionDefinition> LoadFromJson(string filePath)
+    public IReadOnlyList<TransactionDefinition> LoadFromJson(string filePath) => LoadFromJson(filePath, includeInactive: false);
+
+    public IReadOnlyList<TransactionDefinition> LoadFromJson(string filePath, bool includeInactive)
     {
         if (!File.Exists(filePath))
         {
@@ -27,7 +29,7 @@ public sealed class TransactionDefinitionLoader
             });
 
         return definitions?
-            .Where(transaction => transaction.IsActive)
+            .Where(transaction => includeInactive || transaction.IsActive)
             .ToList()
             ?? new List<TransactionDefinition>();
     }

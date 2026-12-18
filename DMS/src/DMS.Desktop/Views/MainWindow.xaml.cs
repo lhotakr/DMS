@@ -563,7 +563,8 @@ public partial class MainWindow : Window
         var configPath = GetConfigPath("transactions.json");
 
         var loader = new TransactionDefinitionLoader();
-        var definitions = loader.LoadFromJson(configPath);
+        var configuredDefinitions = loader.LoadFromJson(configPath, includeInactive: true);
+        IReadOnlyList<TransactionDefinition> definitions = configuredDefinitions.Where(item => item.IsActive).ToList();
         // MESORD transaction registration (independent of deployed transactions.json)
         if (!definitions.Any(x => string.Equals(x.Code, "MESORD", StringComparison.OrdinalIgnoreCase)))
         {
@@ -588,7 +589,9 @@ public partial class MainWindow : Window
         definitions = DMS.Core.Recipes.RecipeImportTransactionDefinitions.AddMissing(definitions);
         definitions = DMS.Core.Mes.MesReportingTransactionDefinitions.AddMissing(definitions);
         definitions = DMS.Core.Administration.DmsDataCatalogTransactionDefinitions.AddMissing(definitions);
-        definitions = DMS.Core.Scheduling.ScheduledJobsTransactionDefinitions.AddMissing(definitions);
+        definitions = DMS.Core.Scheduling.ScheduledJobsTransactionDefinitions.AddMissing(definitions,
+            monitorDisabled: configuredDefinitions.Any(item => !item.IsActive &&
+                string.Equals(item.Code, "SCH00", StringComparison.OrdinalIgnoreCase)));
         definitions = WorkLogTransactionDefinitions.AddMissing(definitions);
 
         if (definitions.Count == 0)
@@ -624,6 +627,7 @@ public partial class MainWindow : Window
     new SimpleMessageTransactionHandler("FrameworkHub", "DMS Framework"),
     new SimpleMessageTransactionHandler("FrameworkDiagnostics", "DMS Framework diagnostics"),
     new SimpleMessageTransactionHandler("JobScheduler", "Automatické úlohy"),
+    new SimpleMessageTransactionHandler("SchedulerMonitor", "Scheduler monitor"),
 
     // Artikly / dokumenty
     new ArticleCreateTransactionHandler(),
@@ -1678,6 +1682,10 @@ public partial class MainWindow : Window
 
             case "JOB10":
                 RenderJobScheduler();
+                break;
+
+            case "SCH00":
+                RenderSchedulerMonitor();
                 break;
 
             case "WORKLOG":

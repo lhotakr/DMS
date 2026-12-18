@@ -78,14 +78,52 @@ public static class SchedulerStateFiles
     public const string PrimaryLeaseFileName = "scheduler-primary-v1.lock";
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
 
+    // Windows/SMB can briefly deny a rename while a reader or antivirus
+    // holds the destination, including when readers allow FileShare.Delete.
+    // Retry only sharing/access failures, never remove the destination and
+    // never fall back to a non-atomic in-place write.
+    private const int FileAccessAttempts = 12;
+    private static bool IsTransientFileAccess(Exception ex) =>
+        (ex is IOException or UnauthorizedAccessException) &&
+        (ex.HResult & 0xFFFF) is 5 or 11 or 32 or 33;
+
+    private static void Backoff(int attempt) =>
+        Thread.Sleep(Math.Min(25 * (1 << Math.Min(attempt, 4)), 250));
+
     public static T Read<T>(string path) where T : class
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        try { return JsonSerializer.Deserialize<T>(stream, Options) ?? throw new InvalidDataException($"Empty JSON: {path}"); }
+        byte[] bytes;
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                // Release the shared read handle before deserializing. This
+                // shortens the Windows destination-lock window substantially.
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var memory = new MemoryStream())
+                {
+                    stream.CopyTo(memory);
+                    bytes = memory.ToArray();
+                }
+                break;
+            }
+            catch (Exception ex) when (IsTransientFileAccess(ex) && attempt + 1 < FileAccessAttempts)
+            {
+                Backoff(attempt);
+            }
+        }
+
+        // Preserve the reader's existing UTF-8 BOM tolerance.
+        ReadOnlySpan<byte> json = bytes;
+        if (json.Length >= 3 && json[0] == 0xEF && json[1] == 0xBB && json[2] == 0xBF)
+            json = json[3..];
+        try { return JsonSerializer.Deserialize<T>(json, Options) ?? throw new InvalidDataException($"Empty JSON: {path}"); }
         catch (JsonException ex) { throw new InvalidDataException($"Invalid JSON: {path}", ex); }
     }
 
-    public static void Write<T>(string path, T value)
+    public static void Write<T>(string path, T value) => Write(path, value, null);
+
+    public static void Write<T>(string path, T value, Action? verifyOwnership)
     {
         // Same-directory rename: readers see either the old or the complete new state.
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -96,7 +134,24 @@ public static class SchedulerStateFiles
                 JsonSerializer.Serialize(stream, value, Options);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(temp, path, overwrite: true);
+
+            for (var attempt = 0; ; attempt++)
+            {
+                // If the SMB owner handle was lost during backoff, abort.
+                // Ownership verification is deliberately outside the retry catch.
+                verifyOwnership?.Invoke();
+                try
+                {
+                    File.Move(temp, path, overwrite: true);
+                    return;
+                }
+                catch (Exception ex) when (IsTransientFileAccess(ex))
+                {
+                    if (attempt + 1 >= FileAccessAttempts)
+                        throw new IOException($"Could not atomically replace '{path}' after {FileAccessAttempts} attempts. Check active file handles and write/delete permissions.", ex);
+                    Backoff(attempt);
+                }
+            }
         }
         finally { try { File.Delete(temp); } catch { } }
     }
@@ -251,7 +306,7 @@ public static class DurableSchedulerPlanner
 
     // Archive terminal history before deleting it from the active state. A crash
     // between archive and state commit is harmless: archive keys are idempotent.
-    public static void ArchiveHistory(string root, DurableSchedulerState state, DateTime now)
+    public static void ArchiveHistory(string root, DurableSchedulerState state, DateTime now, Action? verifyOwnership = null)
     {
         var old = state.Runs.Values.Where(r => r.State is "Success" or "Failed" or "Cancelled")
             .Where(r => r.FinishedUtc.HasValue && r.FinishedUtc.Value < now.AddDays(-HistoryDays)).ToArray();
@@ -265,7 +320,7 @@ public static class DurableSchedulerPlanner
             try { archive = SchedulerStateFiles.Read<Dictionary<string, SchedulerRunRecord>>(path); }
             catch (FileNotFoundException) { archive = new(); }
             foreach (var run in group) archive[run.Key] = run;
-            SchedulerStateFiles.Write(path, archive);
+            SchedulerStateFiles.Write(path, archive, verifyOwnership);
             foreach (var run in group) state.Runs.Remove(run.Key);
         }
     }

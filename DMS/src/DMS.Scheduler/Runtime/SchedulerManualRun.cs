@@ -22,7 +22,7 @@ internal static class SchedulerManualRun
         var local = DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(now, SchedulerTimeZone.Resolve(job.TimeZoneId)), DateTimeKind.Unspecified);
         var record = new SchedulerRunRecord { Key = key, JobId = job.Id, JobName = job.Name,
             ScheduledUtc = now, ScheduledLocal = local, StartedUtc = now, State = "Running" };
-        SchedulerStateFiles.Write(historyPath, record);
+        SchedulerStateFiles.Write(historyPath, record, jobLock.Verify);
         try
         {
             if (job.Deliveries is null || !job.Deliveries.Any(d => d.IsEnabled))
@@ -41,7 +41,7 @@ internal static class SchedulerManualRun
         {
             record.FinishedUtc = DateTime.UtcNow;
             jobLock.Verify();
-            SchedulerStateFiles.Write(historyPath, record);
+            SchedulerStateFiles.Write(historyPath, record, jobLock.Verify);
             runtime.Logger.Write($"JOB_MANUAL_HISTORY Id={job.Id}; Run={key}; State={record.State}");
         }
     }

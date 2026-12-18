@@ -28,5 +28,17 @@
   "JOB10.Runtime.SqlUnknown": "SQL: neověřeno",
   "JOB10.Runtime.SqlLast": "Poslední ověření SQL",
   "JOB10.Runtime.SqlOk": "OK",
-  "JOB10.Runtime.SqlFailed": "CHYBA"
+  "JOB10.Runtime.SqlFailed": "CHYBA",
+  "Transaction.SCH00.Name": "Stav plánovače",
+  "Transaction.SCH00.Description": "Monitorování stavu služby, SQL a fronty úloh pouze pro čtení.",
+  "SCH00.Title": "SCH00 – Stav plánovače",
+  "SCH00.Subtitle": "Sdílený stav pouze pro čtení. Neaktuální odezva nepotvrzuje zastavení služby.",
+  "SCH00.Refresh": "Obnovit",
+  "SCH00.Jobs": "Naplánované úlohy",
+  "SCH00.Source": "Stavový soubor",
+  "SCH00.Reading": "Načítání stavu plánovače...",
+  "SCH00.ReportedOwner": "Hlášený vlastník",
+  "SCH00.Account": "Účet",
+  "SCH00.LastRead": "Stav načten",
+  "SCH00.Unknown": "Stav služby není znám."
 }

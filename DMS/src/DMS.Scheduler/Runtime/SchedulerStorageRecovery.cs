@@ -98,7 +98,7 @@ public static class SchedulerStorageRecovery
             status.ProcessId = Environment.ProcessId; status.Account = Environment.UserDomainName + "\\" + Environment.UserName;
             status.HeartbeatUtc = DateTime.UtcNow;
             status.Sql = null;
-            SchedulerStateFiles.Write(path, status);
+            SchedulerStateFiles.Write(path, status, () => { gate?.Verify(); lease.Verify(); });
         }
         catch { /* Share unavailable; last heartbeat becomes stale. */ }
     }

@@ -5,6 +5,15 @@ namespace DMS.Desktop.Views;
 
 public partial class MainWindow
 {
+    private void RenderSchedulerMonitor()
+    {
+        WorkspacePanel.Children.Clear();
+        var statusPath = Path.Combine(GetDmsDataRootPath(), "Scheduler", DMS.Core.Scheduling.SchedulerStateFiles.StatusFileName);
+        // No Directory.CreateDirectory here: SCH00 must be entirely read-only.
+        WorkspacePanel.Children.Add(new SchedulerMonitorView(statusPath, key => T(key)));
+        ResetWorkspaceScroll();
+    }
+
     private void RenderJobScheduler()
 
     {

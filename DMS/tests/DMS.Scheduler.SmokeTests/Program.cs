@@ -1,4 +1,5 @@
 using DMS.Core.Scheduling;
+using DMS.Core.Transactions;
 using DMS.Integration.Mes.Database;
 using Microsoft.Data.SqlClient;
 using System.Collections.Concurrent;
@@ -33,6 +34,63 @@ var root = Path.Combine(Path.GetTempPath(), "DMS-Scheduler-Test-" + Guid.NewGuid
 Directory.CreateDirectory(root);
 try
 {
+    // Regression: Windows Move(overwrite:true) can fail while another
+    // process holds a read handle without delete sharing. The old snapshot
+    // must remain readable and the write must succeed after release.
+    var atomicPath = Path.Combine(root, "atomic-status.json");
+    SchedulerStateFiles.Write(atomicPath, new SchedulerLiveStatus { Configured = 1 });
+    var attemptStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var attempts = 0;
+    Task writeTask;
+    using (var blockingReader = new FileStream(atomicPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+    {
+        writeTask = Task.Run(() => SchedulerStateFiles.Write(atomicPath, new SchedulerLiveStatus { Configured = 2 },
+            () => { Interlocked.Increment(ref attempts); attemptStarted.TrySetResult(); }));
+        await attemptStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(350);
+        if (!writeTask.IsCompleted)
+        {
+            Check(SchedulerStateFiles.Read<SchedulerLiveStatus>(atomicPath).Configured == 1,
+                "Blocked replacement leaves previous complete snapshot visible");
+        }
+    }
+    await writeTask.WaitAsync(TimeSpan.FromSeconds(5));
+    Check(SchedulerStateFiles.Read<SchedulerLiveStatus>(atomicPath).Configured == 2 && attempts >= 1,
+        "Atomic snapshot replacement succeeds after overlapping reader closes");
+    try
+    {
+        SchedulerStateFiles.Write(atomicPath, new SchedulerLiveStatus { Configured = 3 },
+            () => throw new InvalidOperationException("Test owner lost"));
+        throw new Exception("Commit without ownership was accepted");
+    }
+    catch (InvalidOperationException ex) when (ex.Message == "Test owner lost") { }
+    Check(SchedulerStateFiles.Read<SchedulerLiveStatus>(atomicPath).Configured == 2 &&
+          !Directory.EnumerateFiles(root, "atomic-status.json.*.tmp").Any(),
+        "Lost owner aborts commit, preserves old snapshot and cleans temporary file");
+
+    // SCH00 must be installed even if the deployed definition list already
+    // includes JOB10. It must not be granted broader roles than JOB10 by default.
+    var configuredJob = new TransactionDefinition
+    {
+        Code = "JOB10", HandlerKey = "JobScheduler", Module = "System", Roles = new() { "CUSTOM_ROLE" }
+    };
+    var definitions = ScheduledJobsTransactionDefinitions.AddMissing(new[] { configuredJob });
+    var monitor = definitions.Single(d => d.Code == "SCH00");
+    Check(monitor.HandlerKey == "SchedulerMonitor" && !monitor.RequiresArticleNumber &&
+        monitor.Roles.SequenceEqual(configuredJob.Roles) && definitions.Count(d => d.Code == "JOB10") == 1,
+        "SCH00 registered independently and inherits JOB10 authorization");
+    var oldMonitor = new TransactionDefinition
+    {
+        Code = "SCH00", HandlerKey = "Legacy", IsActive = false, RequiresArticleNumber = true,
+        Module = "System", Roles = new() { "DMS_ADMIN" }
+    };
+    var repaired = ScheduledJobsTransactionDefinitions.AddMissing(new[] { configuredJob, oldMonitor }).Single(d => d.Code == "SCH00");
+    Check(repaired.HandlerKey == "SchedulerMonitor" && !repaired.RequiresArticleNumber &&
+        !repaired.IsActive && repaired.Roles.SequenceEqual(oldMonitor.Roles),
+        "Existing SCH00 handler repaired without overriding configured roles or visibility");
+    Check(!ScheduledJobsTransactionDefinitions.AddMissing(new[] { configuredJob }, monitorDisabled: true)
+        .Any(d => d.Code == "SCH00"), "Explicitly disabled SCH00 is not silently re-enabled");
+
     var start = new DateTime(2026, 12, 11, 6, 0, 0, DateTimeKind.Utc);
     var jobs = new[] { Job("A"), Job("B", "1 6 * * *") };
     var state = new DurableSchedulerState();

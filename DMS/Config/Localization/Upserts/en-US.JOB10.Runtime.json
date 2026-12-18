@@ -28,5 +28,17 @@
   "JOB10.Runtime.SqlUnknown": "SQL: not checked",
   "JOB10.Runtime.SqlLast": "SQL last check",
   "JOB10.Runtime.SqlOk": "OK",
-  "JOB10.Runtime.SqlFailed": "FAILED"
+  "JOB10.Runtime.SqlFailed": "FAILED",
+  "Transaction.SCH00.Name": "Scheduler monitor",
+  "Transaction.SCH00.Description": "Read-only scheduler heartbeat, SQL readiness and job queue.",
+  "SCH00.Title": "SCH00 - Scheduler monitor",
+  "SCH00.Subtitle": "Read-only shared status. A stale snapshot cannot confirm that a service has stopped.",
+  "SCH00.Refresh": "Refresh",
+  "SCH00.Jobs": "Scheduled jobs",
+  "SCH00.Source": "Status file",
+  "SCH00.Reading": "Reading shared scheduler status...",
+  "SCH00.ReportedOwner": "Reported owner",
+  "SCH00.Account": "Account",
+  "SCH00.LastRead": "Snapshot read",
+  "SCH00.Unknown": "Service state is unknown."
 }

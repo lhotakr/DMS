@@ -162,7 +162,7 @@ public sealed class DurableSchedulerEngine
             var previous = _jobs.Count;
             _jobs = jobs;
             DurableSchedulerPlanner.Plan(_state, jobs, _utcNow(), _log);
-            DurableSchedulerPlanner.ArchiveHistory(_root, _state, _utcNow());
+            DurableSchedulerPlanner.ArchiveHistory(_root, _state, _utcNow(), VerifyOwner);
             Persist();
             Publish(mode, "Active");
             if (!_hasPublished || previous != jobs.Count) _log?.Invoke($"JOBS_LOADED Count={jobs.Count}; Enabled={jobs.Count(j => j.IsEnabled)}");
@@ -301,10 +301,16 @@ public sealed class DurableSchedulerEngine
         _log?.Invoke($"JOB_HISTORY Id={run.JobId}; Scheduled={run.ScheduledLocal:O}; State={state}; Error={error}");
     }
 
-    private void Persist()
+    private void VerifyOwner()
     {
         _lease!.Verify();
-        SchedulerStateFiles.Write(Path.Combine(_root, SchedulerStateFiles.StateFileName), _state);
+        _primaryLease?.Verify();
+    }
+
+    private void Persist()
+    {
+        VerifyOwner();
+        SchedulerStateFiles.Write(Path.Combine(_root, SchedulerStateFiles.StateFileName), _state, VerifyOwner);
     }
 
     private void Publish(string mode, string state)
@@ -331,6 +337,6 @@ public sealed class DurableSchedulerEngine
                 LastState = last?.State, LastScheduledLocal = last?.ScheduledLocal,
                 Error = cursor?.Error ?? last?.Error });
         }
-        SchedulerStateFiles.Write(Path.Combine(_root, SchedulerStateFiles.StatusFileName), status);
+        SchedulerStateFiles.Write(Path.Combine(_root, SchedulerStateFiles.StatusFileName), status, VerifyOwner);
     }
 }
