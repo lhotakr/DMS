@@ -903,16 +903,40 @@ public sealed class MesPlachtaReportService
                     "Value")
                 ?? 0m;
 
-            if (string.Equals(
-                    counterName,
+            // The metalization hall uses additional FASTEC counters.
+            // Keep the existing mapping for every other workplace and avoid
+            // double-counting a primary and a standby sensor in the same row.
+            var normalizedCounter = counterName.Trim();
+            var isMet = string.Equals(accumulator.WorkcenterCode?.Trim(),
+                "MET", StringComparison.OrdinalIgnoreCase);
+            var isPsl1 = string.Equals(accumulator.WorkcenterCode?.Trim(),
+                "PSL-1", StringComparison.OrdinalIgnoreCase);
+            var isPsl3 = string.Equals(accumulator.WorkcenterCode?.Trim(),
+                "PSL-3", StringComparison.OrdinalIgnoreCase);
+            var isMetalizationScrap =
+                (isMet && string.Equals(normalizedCounter, "Odpad - metalizace",
+                    StringComparison.OrdinalIgnoreCase)) ||
+                (isPsl3 && string.Equals(normalizedCounter, "Odpad - PSL3",
+                    StringComparison.OrdinalIgnoreCase)) ||
+                ((isMet || isPsl1 || isPsl3) &&
+                    string.Equals(normalizedCounter, "Oddělení kvality",
+                        StringComparison.OrdinalIgnoreCase));
+
+            if (isPsl1 && string.Equals(normalizedCounter, "Záložní senzor",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                accumulator.BackupSensorGross += value;
+            }
+            else if (string.Equals(
+                    normalizedCounter,
                     "Vyrobeno - stroj",
                     StringComparison.OrdinalIgnoreCase))
             {
                 accumulator.PrintedGross +=
                     value;
             }
-            else if (string.Equals(
-                         counterName,
+            else if (isMetalizationScrap || string.Equals(
+                         normalizedCounter,
                          "Odpad - produkce",
                          StringComparison.OrdinalIgnoreCase))
             {
@@ -951,14 +975,20 @@ public sealed class MesPlachtaReportService
             accumulator.ScrapProduction
             + accumulator.ScrapGlass;
 
+        // Standby sensor is an alternative gross count, not a second
+        // production counter. Primary wins whenever it reports a value.
+        var printedGross = accumulator.PrintedGross != 0m
+            ? accumulator.PrintedGross
+            : accumulator.BackupSensorGross;
+
         var printedNet =
-            accumulator.PrintedGross
+            printedGross
             - totalScrap
             - accumulator.WashedBottles;
 
         var scrapPercent =
-            accumulator.PrintedGross != 0m
-                ? totalScrap / accumulator.PrintedGross * 100m
+            printedGross != 0m
+                ? totalScrap / printedGross * 100m
                 : 0m;
 
         var productionSeconds =
@@ -1050,7 +1080,7 @@ public sealed class MesPlachtaReportService
             PrintedGross =
                 suppressShiftMetrics
                     ? null
-                    : accumulator.PrintedGross,
+                    : printedGross,
             PrintedNet =
                 suppressShiftMetrics
                     ? null
@@ -1693,6 +1723,7 @@ public sealed class MesPlachtaReportService
         public double SetupSeconds { get; set; }
         public double ReplacementMachineSeconds { get; set; }
         public decimal PrintedGross { get; set; }
+        public decimal BackupSensorGross { get; set; }
         public decimal ScrapProduction { get; set; }
         public decimal ScrapGlass { get; set; }
         public decimal WashedBottles { get; set; }

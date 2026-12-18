@@ -30,6 +30,7 @@ public sealed partial class MesOrderHistoryView
     private DateTime _analyticsFrom, _analyticsTo;
     private DateTime? _selectedDay;
     private bool _dataLoaded;
+    private MesOrderTimeSummaryService.Snapshot? _mesordTimeSnapshot;
     private bool _calendarRenderQueued;
 
     private sealed class OperationChoice
@@ -234,6 +235,17 @@ public sealed partial class MesOrderHistoryView
             catch (Exception ex) { _analyticsErrors.Add("Procesní zprávy: " + ex.Message); }
         }
         Deduplicate();
+        _mesordTimeSnapshot = null;
+        try
+        {
+            _mesordTimeSnapshot = await new MesOrderTimeSummaryService(settings)
+                .ReadAsync(_orderNumber, _analyticsFrom, _analyticsTo);
+        }
+        catch (Exception ex)
+        {
+            _analyticsErrors.Add(MesordText("Časový souhrn: data nejsou dostupná."));
+            _logger.Error("MESORD order time summary load failed.", ex);
+        }
         _dataLoaded = true;
         _logger.Info($"MESORD DATA_LOADED: Order={_orderNumber}; From={_analyticsFrom:O}; To={_analyticsTo:O}; " +
             $"Shifts={_mesordShiftEventsV61.Count}; Production={_allProduction.Count}; " +

@@ -94,6 +94,7 @@ public sealed partial class MesOrderHistoryView
         var right = new StackPanel();
         right.Children.Add(Label("Souhrn čítačů", 17));
         right.Children.Add(Table(CounterOrderSummaryV62(counters)));
+        right.Children.Add(CreateOrderTimeSummary());
         Grid.SetColumn(right, 1);
         grid.Children.Add(right);
         _analyticsPanel.Children.Add(new ScrollViewer
@@ -104,6 +105,34 @@ public sealed partial class MesOrderHistoryView
         });
     }
 
+
+    private UIElement CreateOrderTimeSummary()
+    {
+        var stack = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var selection = _operationSelector.SelectedItem as OperationChoice;
+        var totals = _mesordTimeSnapshot?.Calculate(selection?.Code, selection?.Workcenter);
+        void Add(string caption, double? hours, string unit)
+        {
+            var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var label = new TextBlock { Text = MesordText(caption), FontSize = 14,
+                VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+            var value = new TextBlock { FontSize = 16, FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(12, 0, 0, 0),
+                Text = hours.HasValue ? hours.Value.ToString("N2", MesordCsV63) + " " + unit : "—" };
+            Grid.SetColumn(value, 1);
+            row.Children.Add(label);
+            row.Children.Add(value);
+            stack.Children.Add(row);
+        }
+        Add("Doba produkce", totals?.ProductionHours, "h");
+        Add("Doba prostoje", totals?.DowntimeHours, "h");
+        Add("Člověkohodiny", totals?.PersonHours, MesordText("člh"));
+        if (totals?.IncompleteAvailability == true)
+            stack.Children.Add(Label("Časový souhrn: neúplná nebo rozporná data FASTEC.", 12));
+        return Card(stack);
+    }
 
     private UIElement CreateShiftPieV61(IReadOnlyList<MesStateRecord> states,
         IReadOnlyList<MesordV6ShiftWindow> windows)
