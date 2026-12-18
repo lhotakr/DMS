@@ -15,6 +15,8 @@ public sealed class SchedulerSqlReadiness
     private DateTime _nextProbeUtc;
     private string? _cachedError;
     private bool _hasResult;
+    private SchedulerDependencyStatus? _status;
+    public SchedulerDependencyStatus? Status => Volatile.Read(ref _status);
 
     public SchedulerSqlReadiness(MesDatabaseConnectionSettings settings, Action<string> log)
     {
@@ -64,6 +66,7 @@ public sealed class SchedulerSqlReadiness
         try
         {
             _settings.Normalize();
+            context += $"; EffectiveServer={_settings.ResolveServer()}";
             if (!_settings.IsEnabled)
                 throw new InvalidOperationException("MES SQL is disabled.");
             if (!Regex.IsMatch(_settings.ReportingSchema, @"^[A-Za-z_][A-Za-z0-9_]*$"))
@@ -94,6 +97,7 @@ public sealed class SchedulerSqlReadiness
                 _log(result);
             _lastResult = result;
             _cachedError = null;
+            Volatile.Write(ref _status, new SchedulerDependencyStatus(true, DateTime.UtcNow, null));
             _hasResult = true;
             return null;
         }
@@ -110,6 +114,7 @@ public sealed class SchedulerSqlReadiness
             }
             _lastResult = error;
             _cachedError = error;
+            Volatile.Write(ref _status, new SchedulerDependencyStatus(false, DateTime.UtcNow, error));
             _hasResult = true;
             _nextProbeUtc = DateTime.UtcNow.AddSeconds(30);
             return error;

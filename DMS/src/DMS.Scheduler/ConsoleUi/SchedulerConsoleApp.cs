@@ -65,7 +65,7 @@ public sealed class SchedulerConsoleApp
                     case "Start scheduler":
                         processManager.StartBackground();
                         AnsiConsole.MarkupLine(
-                            "[green]Scheduler started.[/]");
+                            "[green]Local watcher started; server retains priority.[/]");
                         Pause();
                         break;
 
@@ -79,7 +79,7 @@ public sealed class SchedulerConsoleApp
                     case "Restart scheduler":
                         processManager.Restart();
                         AnsiConsole.MarkupLine(
-                            "[green]Scheduler restarted.[/]");
+                            "[green]Local watcher restarted; server retains priority.[/]");
                         Pause();
                         break;
 
@@ -188,6 +188,10 @@ public sealed class SchedulerConsoleApp
             var age = (DateTime.UtcNow - shared.HeartbeatUtc.ToUniversalTime()).TotalSeconds;
             var label = shared.Version != 1 || age < -60 || age > 90 ? "STALE / NOT CONFIRMED" : shared.State;
             grid.AddRow("[bold]Shared scheduler[/]", Markup.Escape($"{label} | {shared.Mode} | {shared.Host} | {age:F0}s"));
+            if (label == "Active" && shared.Mode == "SERVICE" && processManager.IsRunning())
+                grid.AddRow("[bold]Local execution[/]", "[grey]Standby - service owns the queue[/]");
+            var sql = shared.Sql is null ? "Not checked" : $"{(shared.Sql.Ready ? "OK" : "FAILED")} at {shared.Sql.CheckedUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}";
+            grid.AddRow("[bold]SQL last check[/]", Markup.Escape(sql));
         }
         catch (Exception ex)
         {

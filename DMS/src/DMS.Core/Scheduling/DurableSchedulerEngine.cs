@@ -9,23 +9,27 @@ public sealed class DurableSchedulerEngine
     private readonly Action<ScheduledJobDefinition> _verifyOutputs;
     private readonly Func<ScheduledJobDefinition, CancellationToken, Task<string?>>? _verifyJobReady;
     private readonly Action<string>? _log;
+    private readonly Func<SchedulerDependencyStatus?>? _sqlStatus;
     private readonly Func<DateTime> _utcNow;
     private readonly object _gate = new();
     private DurableSchedulerState _state = new();
     private IReadOnlyList<ScheduledJobDefinition> _jobs = Array.Empty<ScheduledJobDefinition>();
     private SchedulerShareLease? _lease;
+    private SchedulerShareLease? _primaryLease;
     private bool _hasPublished;
 
     public DurableSchedulerEngine(string root, string jobsPath,
         Func<ScheduledJobDefinition, DateTime, CancellationToken, Task<ScheduledJobRunResult>> run,
         Action verifyInputs, Action<ScheduledJobDefinition> verifyOutputs,
         Action<string>? log = null, Func<DateTime>? utcNow = null,
-        Func<ScheduledJobDefinition, CancellationToken, Task<string?>>? verifyJobReady = null)
+        Func<ScheduledJobDefinition, CancellationToken, Task<string?>>? verifyJobReady = null,
+        Func<SchedulerDependencyStatus?>? sqlStatus = null)
     {
         _root = root; _jobsPath = jobsPath; _run = run;
         _verifyInputs = verifyInputs; _verifyOutputs = verifyOutputs;
         _log = log; _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _verifyJobReady = verifyJobReady;
+        _sqlStatus = sqlStatus;
     }
 
     private IReadOnlyList<ScheduledJobDefinition> ReadJobs()
@@ -41,15 +45,64 @@ public sealed class DurableSchedulerEngine
     {
         // Old configurations with very large intervals must not suppress the heartbeat.
         var delay = TimeSpan.FromMilliseconds(Math.Clamp(pollInterval.TotalMilliseconds, 50, 20_000));
+        var primary = string.Equals(mode, "SERVICE", StringComparison.OrdinalIgnoreCase);
         var announced = false;
-        while (_lease is null)
+        try
         {
-            token.ThrowIfCancellationRequested();
-            _lease = SchedulerShareLease.TryAcquire(_root);
-            if (_lease is not null) break;
-            if (!announced) { _log?.Invoke($"SCHEDULER_STANDBY Mode={mode}; Reason=SharedOwnerActive"); announced = true; }
-            await Task.Delay(delay, token);
+            // A service announces its intention before attempting the owner lock.
+            // No heartbeat timeout overrides an actual open owner handle.
+            if (primary)
+            {
+                while ((_primaryLease = SchedulerShareLease.TryAcquirePrimary(_root)) is null)
+                {
+                    token.ThrowIfCancellationRequested();
+                    await Task.Delay(delay, token);
+                }
+                _primaryLease.Verify();
+                _log?.Invoke("SCHEDULER_PRIMARY_REQUESTED Mode=SERVICE");
+            }
+
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                _primaryLease?.Verify();
+
+                // Acquire in consistent order (primary gate, then owner); the
+                // secondary releases the gate immediately, keeping only owner.
+                using (var gate = primary ? null : SchedulerShareLease.TryAcquirePrimary(_root))
+                {
+                    if (primary || gate is not null)
+                    {
+                        gate?.Verify();
+                        _lease = SchedulerShareLease.TryAcquire(_root);
+                    }
+                }
+                if (_lease is null)
+                {
+                    if (!announced)
+                    {
+                        _log?.Invoke($"SCHEDULER_STANDBY Mode={mode}; Reason={(primary ? "WaitingForOwner" : "PrimaryOrSharedOwnerActive")}");
+                        announced = true;
+                    }
+                    await Task.Delay(delay, token);
+                    continue;
+                }
+
+                announced = false;
+                await RunOwnedAsync(mode, primary, delay, token);
+                // Only a voluntary handover returns normally. Re-enter standby
+                // and stay available if the service later stops.
+            }
         }
+        finally
+        {
+            _primaryLease?.Dispose();
+            _primaryLease = null;
+        }
+    }
+
+    private async Task RunOwnedAsync(string mode, bool primary, TimeSpan delay, CancellationToken token)
+    {
         using var ownership = _lease!;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         try
@@ -65,10 +118,21 @@ public sealed class DurableSchedulerEngine
             PlanAndPublish(mode);
             // Run report work on a separate task, even if a report has synchronous CPU/SQL setup.
             var planner = Task.Run(() => PlannerLoopAsync(mode, delay, stop.Token), CancellationToken.None);
-            var worker = Task.Run(() => WorkerLoopAsync(stop.Token), CancellationToken.None);
+            var worker = Task.Run(() => WorkerLoopAsync(primary, stop.Token), CancellationToken.None);
             await Task.WhenAny(planner, worker);
             stop.Cancel();
-            await Task.WhenAll(planner, worker);
+            try { await Task.WhenAll(planner, worker); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested &&
+                worker.Status == TaskStatus.RanToCompletion && worker.Result && !planner.IsFaulted)
+            {
+                // Planned handover: the worker returned only at a safe boundary.
+            }
+            token.ThrowIfCancellationRequested();
+            if (worker.Status == TaskStatus.RanToCompletion && worker.Result)
+            {
+                lock (_gate) Publish(mode, "Handover");
+                _log?.Invoke($"SCHEDULER_HANDOVER Mode={mode}; Reason=PrimaryRequested");
+            }
         }
         finally
         {
@@ -94,6 +158,7 @@ public sealed class DurableSchedulerEngine
         lock (_gate)
         {
             _lease!.Verify();
+            _primaryLease?.Verify();
             var previous = _jobs.Count;
             _jobs = jobs;
             DurableSchedulerPlanner.Plan(_state, jobs, _utcNow(), _log);
@@ -105,11 +170,17 @@ public sealed class DurableSchedulerEngine
         }
     }
 
-    private async Task WorkerLoopAsync(CancellationToken token)
+    private async Task<bool> WorkerLoopAsync(bool primary, CancellationToken token)
     {
         while (true)
         {
             token.ThrowIfCancellationRequested();
+            if (!primary)
+            {
+                using var probe = SchedulerShareLease.TryAcquirePrimary(_root);
+                if (probe is null) return true;
+                probe.Verify();
+            }
             SchedulerRunRecord? pending;
             lock (_gate)
             {
@@ -172,14 +243,22 @@ public sealed class DurableSchedulerEngine
             }
             token.ThrowIfCancellationRequested();
             jobLock.Verify();
-            lock (_gate)
+            // Check again after potentially long preflight; serialize the
+            // final claim against the service's acquisition of its priority gate.
+            using (var claimGate = primary ? null : SchedulerShareLease.TryAcquirePrimary(_root))
             {
-                _lease!.Verify();
-                pending.State = "Running";
-                pending.StartedUtc = _utcNow();
-                pending.Error = null;
-                // Commit the claim BEFORE calling any report/delivery provider.
-                Persist();
+                if (!primary && claimGate is null) return true;
+                claimGate?.Verify();
+                lock (_gate)
+                {
+                    _lease!.Verify();
+                    _primaryLease?.Verify();
+                    pending.State = "Running";
+                    pending.StartedUtc = _utcNow();
+                    pending.Error = null;
+                    // Commit the claim BEFORE calling any report/delivery provider.
+                    Persist();
+                }
             }
             try
             {
@@ -238,7 +317,7 @@ public sealed class DurableSchedulerEngine
             Account = Environment.UserDomainName + "\\" + Environment.UserName, HeartbeatUtc = _utcNow(),
             Configured = _jobs.Count, Enabled = _jobs.Count(j => j.IsEnabled),
             Queued = runs.Count(r => r.State == "Queued"), Running = runs.Count(r => r.State == "Running"),
-            Uncertain = runs.Count(r => r.State == "Uncertain")
+            Uncertain = runs.Count(r => r.State == "Uncertain"), Sql = _sqlStatus?.Invoke()
         };
         var latest = runs.GroupBy(r => DurableSchedulerPlanner.JobKey(r.JobId))
             .ToDictionary(g => g.Key, g => g.OrderByDescending(r => r.ScheduledUtc).First());

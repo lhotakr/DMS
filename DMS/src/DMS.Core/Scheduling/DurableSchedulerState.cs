@@ -51,8 +51,12 @@ public sealed class SchedulerLiveStatus
     public int Queued { get; set; }
     public int Running { get; set; }
     public int Uncertain { get; set; }
+    public SchedulerDependencyStatus? Sql { get; set; }
     public List<SchedulerJobStatus> Jobs { get; set; } = new();
 }
+
+// An immutable snapshot; null means that no SQL probe has run yet.
+public sealed record SchedulerDependencyStatus(bool Ready, DateTime CheckedUtc, string? Error);
 
 public sealed class SchedulerJobStatus
 {
@@ -71,6 +75,7 @@ public static class SchedulerStateFiles
     public const string StateFileName = "scheduler-state-v1.json";
     public const string StatusFileName = "scheduler-status-v1.json";
     public const string LeaseFileName = "scheduler-owner-v1.lock";
+    public const string PrimaryLeaseFileName = "scheduler-primary-v1.lock";
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
 
     public static T Read<T>(string path) where T : class
@@ -119,6 +124,12 @@ public sealed class SchedulerShareLease : IDisposable
     private SchedulerShareLease(FileStream stream) => _stream = stream;
 
     public static SchedulerShareLease? TryAcquire(string root) => TryAcquireFile(root, SchedulerStateFiles.LeaseFileName);
+
+    // The Windows service keeps this handle while waiting for or owning the queue.
+    // The user worker probes it and briefly holds it while claiming a run.
+    // Never delete either lock file; ownership is the open SMB handle, not file existence.
+    public static SchedulerShareLease? TryAcquirePrimary(string root) =>
+        TryAcquireFile(root, SchedulerStateFiles.PrimaryLeaseFileName);
 
     public static SchedulerShareLease? TryAcquireJob(string root, string jobId)
     {

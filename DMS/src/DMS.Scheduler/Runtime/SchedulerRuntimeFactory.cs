@@ -80,6 +80,9 @@ public static class SchedulerRuntimeFactory
                 deliverySettingsPath);
 
         logger.Write(
+            $"MES_SQL_ADDRESS Configured={mesSettings.Server}; Effective={mesSettings.ResolveServer()}");
+
+        logger.Write(
             $"DELIVERY_SETTINGS Path={deliverySettingsPath}");
 
         logger.Write(
@@ -104,7 +107,8 @@ public static class SchedulerRuntimeFactory
                 runner.RunAsync,
                 () => SchedulerStorageRecovery.VerifyRequiredFiles(settings),
                 job => SchedulerPathChecks.VerifyOutputs(settings, job),
-                logger.Write, verifyJobReady: (_, token) => sqlReadiness.CheckAsync(token));
+                logger.Write, verifyJobReady: (_, token) => sqlReadiness.CheckAsync(token),
+                sqlStatus: () => sqlReadiness.Status);
 
         return new SchedulerRuntime
         {

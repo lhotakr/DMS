@@ -23,5 +23,10 @@
   "JOB10.Runtime.State.Uncertain": "Uncertain",
   "JOB10.Runtime.State.Cancelled": "Cancelled",
   "JOB10.Runtime.Paused": "PAUSED",
-  "JOB10.Runtime.Failed": "FAILED"
+  "JOB10.Runtime.Failed": "FAILED",
+  "JOB10.Runtime.Handover": "HANDOVER TO SERVICE",
+  "JOB10.Runtime.SqlUnknown": "SQL: not checked",
+  "JOB10.Runtime.SqlLast": "SQL last check",
+  "JOB10.Runtime.SqlOk": "OK",
+  "JOB10.Runtime.SqlFailed": "FAILED"
 }

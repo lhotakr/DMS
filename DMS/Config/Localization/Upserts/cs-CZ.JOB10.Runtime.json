@@ -23,5 +23,10 @@
   "JOB10.Runtime.State.Uncertain": "Nejistý výsledek",
   "JOB10.Runtime.State.Cancelled": "Zrušeno",
   "JOB10.Runtime.Paused": "POZASTAVENO",
-  "JOB10.Runtime.Failed": "SELHALO"
+  "JOB10.Runtime.Failed": "SELHALO",
+  "JOB10.Runtime.Handover": "PŘEDÁNÍ SLUŽBĚ",
+  "JOB10.Runtime.SqlUnknown": "SQL: neověřeno",
+  "JOB10.Runtime.SqlLast": "Poslední ověření SQL",
+  "JOB10.Runtime.SqlOk": "OK",
+  "JOB10.Runtime.SqlFailed": "CHYBA"
 }

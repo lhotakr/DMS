@@ -179,6 +179,12 @@ internal sealed class SchedulerCronConsole(SchedulerSettings settings)
         var label = !fresh ? "STALE / NOT CONFIRMED" : s.State != "Active" ? s.State.ToUpperInvariant() : s.Mode == "SERVICE" ? "SERVICE ACTIVE" : "USER MODE ONLY";
         Write(label, fresh && s.State == "Active" && s.Mode == "SERVICE" ? ConsoleColor.Green : ConsoleColor.Yellow);
         Console.WriteLine($"Mode={s.Mode} | Host={s.Host} | PID={s.ProcessId} | Account={s.Account}\nHeartbeat={s.HeartbeatUtc.ToUniversalTime():O} | AgeSeconds={age.TotalSeconds:F0}\nJobs={s.Enabled}/{s.Configured} enabled | Queued={s.Queued} | Running={s.Running} | Uncertain={s.Uncertain}");
+        if (s.Sql is null) Console.WriteLine("SQL last check: not available");
+        else
+        {
+            Console.WriteLine($"SQL last check: {(s.Sql.Ready ? "OK" : "FAILED")} | CheckedUtc={s.Sql.CheckedUtc:O}");
+            if (!string.IsNullOrWhiteSpace(s.Sql.Error)) Write(s.Sql.Error, ConsoleColor.Yellow);
+        }
         if (!string.IsNullOrWhiteSpace(s.Error)) Write(s.Error, ConsoleColor.Yellow);
         return fresh && s.State == "Active" ? 0 : 4;
     }

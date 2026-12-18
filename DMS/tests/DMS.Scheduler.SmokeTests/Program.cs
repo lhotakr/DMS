@@ -1,4 +1,7 @@
 using DMS.Core.Scheduling;
+using DMS.Integration.Mes.Database;
+using Microsoft.Data.SqlClient;
+using System.Collections.Concurrent;
 
 static void Check(bool condition, string message)
 {
@@ -176,6 +179,99 @@ try
         }
         finally { await Stop(task, cts); }
     }
+    // No real SQL connection: verify the exact endpoint and unchanged Windows/TLS flags.
+    var mes = new MesDatabaseConnectionSettings { Server = "legacy-alias", Encrypt = true, TrustServerCertificate = false };
+    var factory = new MesSqlConnectionFactory();
+    Check(new SqlConnectionStringBuilder(factory.BuildConnectionString(mes)).DataSource == "legacy-alias",
+        "No SQL alias preserves configured endpoint");
+    mes.SqlAliases["LEGACY-ALIAS"] = "tcp:sql.example.invalid,1544";
+    var connection = new SqlConnectionStringBuilder(factory.BuildConnectionString(mes));
+    Check(connection.DataSource == "tcp:sql.example.invalid,1544" && connection.IntegratedSecurity &&
+        !connection.TrustServerCertificate && mes.Server == "legacy-alias",
+        "SQL alias maps exactly without changing Windows authentication or TLS trust");
+    mes.SqlAliases["legacy-alias"] = "another.example.invalid";
+    try { factory.BuildConnectionString(mes); throw new Exception("Ambiguous alias accepted"); }
+    catch (InvalidDataException) { Console.WriteLine("PASS: ambiguous SQL aliases fail closed"); }
+
+    // Primary always owns when available; the secondary takes over after the
+    // service releases its SMB handles, then drains work on the service's return.
+    var failoverRoot = Path.Combine(root, "failover"); Directory.CreateDirectory(failoverRoot);
+    var failoverJobs = Path.Combine(failoverRoot, "jobs.json");
+    var failoverStatus = Path.Combine(failoverRoot, SchedulerStateFiles.StatusFileName);
+    SchedulerStateFiles.Write(failoverJobs, new ScheduledJobFile { Jobs = new() {
+        Job("first", "0 6 * * *"), Job("slow", "1 6 * * *"), Job("final", "2 6 * * *")
+    } });
+    Interlocked.Exchange(ref clockTicks, start.Ticks);
+    var occurrences = new ConcurrentQueue<string>();
+    var backupStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var backupRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    DurableSchedulerEngine NewEngine(string owner) => new(failoverRoot, failoverJobs,
+        async (j, when, ct) =>
+        {
+            occurrences.Enqueue(owner + ":" + j.Id);
+            if (owner == "backup" && j.Id == "slow")
+            {
+                backupStarted.TrySetResult();
+                await backupRelease.Task.WaitAsync(ct);
+            }
+            return ScheduledJobRunResult.Ok(j.Id, Clock(), Clock(), new[] { "test" });
+        }, () => { }, _ => { }, Console.WriteLine, Clock);
+
+    bool Active(string mode)
+    {
+        try
+        {
+            var s = SchedulerStateFiles.Read<SchedulerLiveStatus>(failoverStatus);
+            return s.State == "Active" && s.Mode == mode;
+        }
+        catch (IOException) { return false; }
+    }
+
+    using (var primaryStop = new CancellationTokenSource())
+    using (var backupStop = new CancellationTokenSource())
+    using (var returningStop = new CancellationTokenSource())
+    {
+        var primaryTask = NewEngine("primary").RunLoopAsync("SERVICE", TimeSpan.FromMilliseconds(100), primaryStop.Token);
+        Task? backupTask = null, returningTask = null;
+        try
+        {
+            await Until(() => Active("SERVICE") && SchedulerStateFiles.LoadState(failoverRoot).Runs.Values.Any(r => r.JobId == "first" && r.State == "Success"), "Primary running");
+            backupTask = NewEngine("backup").RunLoopAsync("USER_BACKGROUND", TimeSpan.FromMilliseconds(100), backupStop.Token);
+            await Task.Delay(350);
+            Check(Active("SERVICE") && occurrences.SequenceEqual(new[] { "primary:first" }), "PC startup keeps active service in control");
+            await Stop(primaryTask, primaryStop);
+            await Until(() => Active("USER_BACKGROUND"), "Secondary takeover");
+            Interlocked.Exchange(ref clockTicks, start.AddMinutes(1).Ticks);
+            await backupStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+            returningTask = NewEngine("primary").RunLoopAsync("SERVICE", TimeSpan.FromMilliseconds(100), returningStop.Token);
+            await Until(() =>
+            {
+                using var probe = SchedulerShareLease.TryAcquirePrimary(failoverRoot);
+                return probe is null;
+            }, "Returning service owns priority gate");
+            Interlocked.Exchange(ref clockTicks, start.AddMinutes(2).Ticks);
+            await Until(() => SchedulerStateFiles.LoadState(failoverRoot).Runs.Values.Any(r => r.JobId == "final" && r.State == "Queued"),
+                "Final occurrence queued while backup is busy");
+            Check(Active("USER_BACKGROUND") && !occurrences.Contains("primary:final"), "Returning service waits for in-flight backup job");
+            backupRelease.TrySetResult();
+            await Until(() => Active("SERVICE") && SchedulerStateFiles.LoadState(failoverRoot).Runs.Values.Count(r => r.State == "Success") == 3,
+                "Primary resumes and finishes queued work");
+            Check(occurrences.SequenceEqual(new[] { "primary:first", "backup:slow", "primary:final" }),
+                "Failover and handover preserve exactly one claim per planned occurrence");
+        }
+        finally
+        {
+            backupRelease.TrySetResult();
+            // Cancel all contenders before awaiting cleanup.
+            primaryStop.Cancel(); backupStop.Cancel(); returningStop.Cancel();
+            await Stop(primaryTask, primaryStop);
+            if (backupTask is not null) await Stop(backupTask, backupStop);
+            if (returningTask is not null) await Stop(returningTask, returningStop);
+        }
+    }
+
     Console.WriteLine("ALL SCHEDULER SMOKE TESTS PASSED");
 }
 finally { Directory.Delete(root, recursive: true); }

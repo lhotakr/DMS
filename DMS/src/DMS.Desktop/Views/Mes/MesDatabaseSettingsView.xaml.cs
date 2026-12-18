@@ -1,4 +1,5 @@
-﻿using DMS.Desktop.Logging;
+﻿using System.Collections.Generic;
+using DMS.Desktop.Logging;
 using DMS.Integration.Mes.Database;
 using System.Windows;
 using System.Windows.Controls;
@@ -245,6 +246,9 @@ public partial class MesDatabaseSettingsView
                 Server =
                     TxtServer.Text?.Trim()
                     ?? string.Empty,
+
+                // Keep advanced SQL aliases when saving the normal MESSET fields.
+                SqlAliases = new Dictionary<string, string>(_settings.SqlAliases ?? new()),
 
                 Database =
                     TxtDatabase.Text?.Trim()

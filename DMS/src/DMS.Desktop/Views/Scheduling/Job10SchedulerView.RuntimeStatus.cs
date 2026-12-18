@@ -52,16 +52,21 @@ public partial class Job10SchedulerView
             var age = DateTime.UtcNow - status.HeartbeatUtc.ToUniversalTime();
             var fresh = age >= TimeSpan.FromSeconds(-60) && age <= TimeSpan.FromSeconds(90);
             var condition = !fresh ? T("JOB10.Runtime.Stale", "STALE / NOT CONFIRMED") :
+                status.State == "Handover" ? T("JOB10.Runtime.Handover", "HANDOVER TO SERVICE") :
                 status.State == "Paused" ? T("JOB10.Runtime.Paused", "PAUSED") :
                 status.State == "Failed" ? T("JOB10.Runtime.Failed", "FAILED") :
                 status.State != "Active" ? T("JOB10.Runtime.Stopped", "STOPPED") :
                 status.Mode == "SERVICE" ? T("JOB10.Runtime.Service", "SERVICE ACTIVE") :
                 T("JOB10.Runtime.UserMode", "USER MODE ONLY");
+            var sql = status.Sql is null ? T("JOB10.Runtime.SqlUnknown", "SQL: not checked") :
+                $"{T("JOB10.Runtime.SqlLast", "SQL last check")}: {(status.Sql.Ready ? T("JOB10.Runtime.SqlOk", "OK") : T("JOB10.Runtime.SqlFailed", "FAILED"))} ({status.Sql.CheckedUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss})";
             TxtSchedulerRuntimeStatus.Text = $"{condition} | {status.Mode} | {status.Host} (PID {status.ProcessId}) | " +
                 $"{T("JOB10.Runtime.Heartbeat", "Last heartbeat")}: {status.HeartbeatUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss} | " +
                 $"{T("JOB10.Runtime.Enabled", "Enabled")}: {status.Enabled}/{status.Configured} | " +
                 $"{T("JOB10.Runtime.Queue", "Queued")}: {status.Queued} | {T("JOB10.Runtime.Running", "Running")}: {status.Running} | " +
-                $"{T("JOB10.Runtime.Uncertain", "Uncertain")}: {status.Uncertain}" + (string.IsNullOrWhiteSpace(status.Error) ? "" : " | " + status.Error);
+                $"{T("JOB10.Runtime.Uncertain", "Uncertain")}: {status.Uncertain} | {sql}" +
+                (string.IsNullOrWhiteSpace(status.Error) ? "" : " | " + status.Error) +
+                (string.IsNullOrWhiteSpace(status.Sql?.Error) ? "" : " | " + status.Sql.Error);
             GridSchedulerRuntimeJobs.ItemsSource = status.Jobs.OrderBy(j => j.Name).Select(j => new
             {
                 j.Name,

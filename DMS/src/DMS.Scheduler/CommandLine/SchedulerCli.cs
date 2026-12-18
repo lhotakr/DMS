@@ -1,3 +1,4 @@
+using DMS.Scheduler.ConsoleUi;
 using DMS.Scheduler.Configuration;
 using DMS.Scheduler.Runtime;
 
@@ -24,6 +25,13 @@ public static class SchedulerCli
         if (command == "run")
         {
             var processManager = new SchedulerProcessManager();
+            using var localRun = processManager.TryAcquireLocalRun();
+            if (localRun is null || processManager.IsRunning())
+            {
+                Console.WriteLine("Local scheduler already running.");
+                return 0;
+            }
+            using var signal = SchedulerProcessManager.CreateCurrentStopSignal();
             processManager.RegisterCurrentProcess();
 
             try
@@ -34,7 +42,7 @@ public static class SchedulerCli
                         x => string.Equals(
                             x,
                             "--background",
-                            StringComparison.OrdinalIgnoreCase)));
+                            StringComparison.OrdinalIgnoreCase)), signal);
             }
             finally
             {
@@ -51,7 +59,7 @@ public static class SchedulerCli
             {
                 case "start":
                     manager.StartBackground();
-                    Console.WriteLine("Scheduler started.");
+                    Console.WriteLine("Local scheduler watcher started; server retains priority.");
                     return 0;
                 case "stop":
                     manager.Stop();
@@ -59,14 +67,14 @@ public static class SchedulerCli
                     return 0;
                 case "restart":
                     manager.Restart();
-                    Console.WriteLine("Scheduler restarted.");
+                    Console.WriteLine("Local scheduler watcher restarted; server retains priority.");
                     return 0;
                 case "status":
                     Console.WriteLine(
                         manager.IsRunning()
-                            ? $"Running (PID {manager.GetRunningProcessId()})"
-                            : "Stopped");
-                    return 0;
+                            ? $"Local watcher running (PID {manager.GetRunningProcessId()})"
+                            : "Local watcher stopped");
+                    return await SchedulerCronConsole.EntryAsync(["status"], settingsRepository);
                 case "autostart-on":
                     manager.EnableAutostart();
                     Console.WriteLine("Autostart enabled.");
@@ -154,10 +162,14 @@ public static class SchedulerCli
 
     private static async Task<int> RunLoopAsync(
         SchedulerSettings settings,
-        bool background)
+        bool background, EventWaitHandle stopSignal)
     {
         // SCHEDULER_STORAGE_FALLBACK_V101: foreground/background share recovery.
         using var cts = new CancellationTokenSource();
+        var registration = ThreadPool.RegisterWaitForSingleObject(stopSignal, (_, _) =>
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        }, null, Timeout.Infinite, executeOnlyOnce: true);
 
         ConsoleCancelEventHandler? handler = null;
 
@@ -183,10 +195,9 @@ public static class SchedulerCli
         }
         finally
         {
+            registration.Unregister(null);
             if (handler is not null)
                 Console.CancelKeyPress -= handler;
-
-
         }
 
         return 0;

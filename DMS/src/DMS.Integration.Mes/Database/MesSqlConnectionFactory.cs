@@ -15,7 +15,7 @@ public sealed class MesSqlConnectionFactory
         var builder =
             new SqlConnectionStringBuilder
             {
-                DataSource = settings.Server,
+                DataSource = settings.ResolveServer(),
                 InitialCatalog = settings.Database,
                 IntegratedSecurity = true,
                 TrustServerCertificate = settings.TrustServerCertificate,

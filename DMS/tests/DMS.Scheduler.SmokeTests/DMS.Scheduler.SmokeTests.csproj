@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/DMS.Core/DMS.Core.csproj" />
+    <ProjectReference Include="../../src/DMS.Integration.Mes/DMS.Integration.Mes.csproj" />
   </ItemGroup>
 </Project>

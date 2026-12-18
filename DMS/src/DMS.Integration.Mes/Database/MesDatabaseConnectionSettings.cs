@@ -6,6 +6,24 @@ public sealed class MesDatabaseConnectionSettings
 
     public string Server { get; set; } = "CZE-SQL01";
 
+    /// <summary>Exact, case-insensitive client aliases to real SQL data sources.
+    /// Values can include tcp: and an explicitly verified port or instance.
+    /// No registry writes, authentication fallback or alias chaining.</summary>
+    public Dictionary<string, string> SqlAliases { get; set; } = new();
+
+    public string ResolveServer()
+    {
+        var source = Server.Trim();
+        var matches = (SqlAliases ?? new Dictionary<string, string>())
+            .Where(item => string.Equals(item.Key.Trim(), source, StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.Value?.Trim())
+            .ToArray();
+        if (matches.Length == 0) return source;
+        if (matches.Length != 1 || string.IsNullOrWhiteSpace(matches[0]))
+            throw new InvalidDataException("Ambiguous or empty MES SQL alias for the configured server.");
+        return matches[0]!;
+    }
+
     public string Database { get; set; } = "FastecCZE";
 
     public string ReportingSchema { get; set; } = "ana";

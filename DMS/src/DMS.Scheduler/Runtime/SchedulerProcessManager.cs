@@ -37,9 +37,7 @@ public sealed class SchedulerProcessManager
 
     public bool IsRunning()
     {
-        var process =
-            TryGetRunningProcess();
-
+        using var process = TryGetRunningProcess();
         return process is not null;
     }
 
@@ -74,15 +72,15 @@ public sealed class SchedulerProcessManager
                     AppContext.BaseDirectory
             };
 
-        var process =
-            Process.Start(
-                psi)
-            ?? throw new InvalidOperationException(
-                "Could not start DMS Scheduler.");
+        using var process = Process.Start(psi)
+            ?? throw new InvalidOperationException("Could not start DMS Scheduler.");
 
-        File.WriteAllText(
-            _pidFile,
-            process.Id.ToString());
+        // Only the child which owns the local lock may publish its PID.
+        // Wait briefly so a Stop immediately after Start can find the signal.
+        if (!SpinWait.SpinUntil(() => IsRunning() || process.HasExited, TimeSpan.FromSeconds(5)))
+            throw new InvalidOperationException("Scheduler process has not registered yet; verify local status before restarting.");
+        if (process.HasExited && !IsRunning())
+            throw new InvalidOperationException("Scheduler exited before registering; see startup-errors.log.");
     }
 
     public void Stop()
@@ -92,22 +90,25 @@ public sealed class SchedulerProcessManager
 
         if (process is null)
         {
-            DeletePidFile();
             return;
         }
 
         try
         {
-            process.Kill(
-                entireProcessTree: true);
-
-            process.WaitForExit(
-                5000);
+            using var signal = EventWaitHandle.OpenExisting(StopSignalName(process.Id));
+            signal.Set();
         }
-        finally
+        catch (WaitHandleCannotBeOpenedException)
         {
-            DeletePidFile();
+            if (process.HasExited) return;
+            throw new InvalidOperationException(
+                "The running process is an older build or is in another Windows session. Stop that instance before upgrading.");
         }
+
+        // Do not kill or remove its PID while it is still stopping: in-flight
+        // delivery may have happened. The process owns cleanup and releases the SMB handle.
+        if (!process.WaitForExit(30_000))
+            throw new TimeoutException("Scheduler stop requested; still draining/cancelling. Check the log before restarting.");
     }
 
     public void Restart()
@@ -165,35 +166,28 @@ public sealed class SchedulerProcessManager
             throwOnMissingValue: false);
     }
 
-    public static void LaunchDetachedBackground()
+    public static void LaunchDetachedBackground() => new SchedulerProcessManager().StartBackground();
+
+    public FileStream? TryAcquireLocalRun()
     {
-        var executable =
-            GetSchedulerExecutable();
-
-        var psi =
-            new ProcessStartInfo
-            {
-                FileName =
-                    executable,
-                Arguments =
-                    "run --background",
-                UseShellExecute =
-                    false,
-                CreateNoWindow =
-                    true,
-                WorkingDirectory =
-                    AppContext.BaseDirectory
-            };
-
-        Process.Start(
-            psi);
+        try
+        {
+            return new FileStream(Path.Combine(Path.GetDirectoryName(_pidFile)!, "scheduler-user-v2.lock"),
+                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException ex) when ((ex.HResult & 0xFFFF) is 32 or 33 or 11) { return null; }
     }
+
+    private static string StopSignalName(int pid) => $@"Local\DMS.Scheduler.Stop.{pid}";
+
+    public static EventWaitHandle CreateCurrentStopSignal() =>
+        new(false, EventResetMode.ManualReset, StopSignalName(Environment.ProcessId));
 
     public void RegisterCurrentProcess()
     {
-        File.WriteAllText(
-            _pidFile,
-            Environment.ProcessId.ToString());
+        var temp = _pidFile + "." + Environment.ProcessId + ".tmp";
+        File.WriteAllText(temp, Environment.ProcessId.ToString());
+        File.Move(temp, _pidFile, overwrite: true);
     }
 
     public void UnregisterCurrentProcess()
@@ -216,53 +210,27 @@ public sealed class SchedulerProcessManager
 
     private Process? TryGetRunningProcess()
     {
-        if (!File.Exists(_pidFile))
-            return null;
+        string text;
+        try { text = File.ReadAllText(_pidFile); }
+        catch (IOException) { return null; }
 
-        var text =
-            File.ReadAllText(
-                _pidFile);
+        if (!int.TryParse(text, out var pid)) return null;
 
-        if (!int.TryParse(
-                text,
-                out var pid))
-        {
-            DeletePidFile();
-            return null;
-        }
-
+        Process? process = null;
         try
         {
-            var process =
-                Process.GetProcessById(
-                    pid);
-
-            if (process.HasExited)
-            {
-                process.Dispose();
-                DeletePidFile();
-                return null;
-            }
-
-            var expectedName =
-                Path.GetFileNameWithoutExtension(
-                    GetSchedulerExecutable());
-
-            if (!string.Equals(
-                    process.ProcessName,
-                    expectedName,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                process.Dispose();
-                DeletePidFile();
-                return null;
-            }
-
-            return process;
+            process = Process.GetProcessById(pid);
+            var expectedName = Path.GetFileNameWithoutExtension(GetSchedulerExecutable());
+            if (!process.HasExited && string.Equals(process.ProcessName, expectedName, StringComparison.OrdinalIgnoreCase))
+                return process;
+            process.Dispose();
+            return null;
         }
         catch
         {
-            DeletePidFile();
+            process?.Dispose();
+            // The PID may have been replaced by a newly registered process.
+            // Only the running child removes its own PID file.
             return null;
         }
     }

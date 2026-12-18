@@ -1,6 +1,7 @@
 ﻿{
   "isEnabled": true,
   "server": "CZE-SQL01",
+  "sqlAliases": {},
   "database": "FastecCZE",
   "reportingSchema": "ana",
   "integratedSecurity": true,

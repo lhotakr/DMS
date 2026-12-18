@@ -84,6 +84,9 @@ public static class SchedulerStorageRecovery
         // Never overwrite another instance's live status.
         try
         {
+            var primary = string.Equals(mode, "SERVICE", StringComparison.OrdinalIgnoreCase);
+            using var gate = primary ? null : SchedulerShareLease.TryAcquirePrimary(settings.SchedulerRoot);
+            if (!primary && gate is null) return;
             using var lease = SchedulerShareLease.TryAcquire(settings.SchedulerRoot);
             if (lease is null) return;
             lease.Verify();
@@ -94,6 +97,7 @@ public static class SchedulerStorageRecovery
             status.Mode = mode; status.State = state; status.Error = error; status.Host = Environment.MachineName;
             status.ProcessId = Environment.ProcessId; status.Account = Environment.UserDomainName + "\\" + Environment.UserName;
             status.HeartbeatUtc = DateTime.UtcNow;
+            status.Sql = null;
             SchedulerStateFiles.Write(path, status);
         }
         catch { /* Share unavailable; last heartbeat becomes stale. */ }
