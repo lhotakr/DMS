@@ -14,6 +14,7 @@ public sealed class SchedulerRuntime
     public required ScheduledJobRunner Runner { get; init; }
     public required DurableSchedulerEngine Engine { get; init; }
     public required SchedulerTextLogger Logger { get; init; }
+    public required SchedulerSqlReadiness SqlReadiness { get; init; }
 }
 
 public static class SchedulerRuntimeFactory
@@ -95,6 +96,7 @@ public static class SchedulerRuntimeFactory
                 templateRepository,
                 logger.Write);
 
+        var sqlReadiness = new SchedulerSqlReadiness(mesSettings, logger.Write);
         var engine =
             new DurableSchedulerEngine(
                 settings.SchedulerRoot,
@@ -102,9 +104,7 @@ public static class SchedulerRuntimeFactory
                 runner.RunAsync,
                 () => SchedulerStorageRecovery.VerifyRequiredFiles(settings),
                 job => SchedulerPathChecks.VerifyOutputs(settings, job),
-                logger.Write);
-
-
+                logger.Write, verifyJobReady: (_, token) => sqlReadiness.CheckAsync(token));
 
         return new SchedulerRuntime
         {
@@ -112,7 +112,8 @@ public static class SchedulerRuntimeFactory
             TemplateRepository = templateRepository,
             Runner = runner,
             Engine = engine,
-            Logger = logger
+            Logger = logger,
+            SqlReadiness = sqlReadiness
         };
     }
 }

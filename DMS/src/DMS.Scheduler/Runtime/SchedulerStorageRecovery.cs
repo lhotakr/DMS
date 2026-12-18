@@ -44,6 +44,12 @@ public static class SchedulerStorageRecovery
                         logger.Write($"STORAGE_RESTORED DataRoot={settings.DataRoot}; Mode={mode}");
                         unavailable = false;
                     }
+                    // A read-only probe under the actual Windows service identity
+                    // also runs when the existing PC scheduler owns the queue.
+                    // SQL unavailability is not a storage failure and never
+                    // prevents planning; individual jobs defer before a claim.
+                    if (string.Equals(mode, "SERVICE", StringComparison.OrdinalIgnoreCase))
+                        _ = await runtime.SqlReadiness.CheckAsync(cancellationToken);
                     // The durable engine emits ACTIVE only once the shared owner lock has been acquired.
                     await runtime.Engine.RunLoopAsync(mode, TimeSpan.FromSeconds(settings.PollingSeconds), cancellationToken);
                     return;

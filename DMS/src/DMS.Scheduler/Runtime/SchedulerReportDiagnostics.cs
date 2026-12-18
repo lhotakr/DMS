@@ -46,18 +46,18 @@ internal static class SchedulerReportDiagnostics
         try
         {
             var mes = LoadMes(settings);
-            Console.WriteLine($"SQL_TARGET Server={mes.Server}; Database={mes.Database}; Schema={mes.ReportingSchema}; Authentication=WindowsIntegrated");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            await using var connection = await new MesSqlConnectionFactory().OpenAsync(mes, timeout.Token);
-            Console.WriteLine("DIAG_OK Stage=SqlOpen");
-            await using var command = connection.CreateCommand();
-            command.CommandTimeout = Math.Min(30, mes.CommandTimeoutSeconds);
-            var schema = mes.ReportingSchema;
-            if (string.IsNullOrWhiteSpace(schema) || !System.Text.RegularExpressions.Regex.IsMatch(schema, @"^[A-Za-z_][A-Za-z0-9_]*$"))
-                throw new InvalidDataException("Invalid reporting schema identifier.");
-            command.CommandText = $"SELECT TOP (1) 1 FROM [{schema}].[DimWorkcenter];";
-            await command.ExecuteScalarAsync(timeout.Token);
-            Console.WriteLine("DIAG_OK Stage=SqlRead");
+            var readiness = new SchedulerSqlReadiness(mes, Console.WriteLine);
+            var error = await readiness.CheckAsync(CancellationToken.None);
+            if (error is null)
+            {
+                Console.WriteLine("DIAG_OK Stage=SqlOpen");
+                Console.WriteLine("DIAG_OK Stage=SqlRead");
+            }
+            else
+            {
+                Console.WriteLine($"DIAG_FAIL Stage=Sql; Error={error}");
+                failed = true;
+            }
         }
         catch (Exception ex) { Failure("Sql", ex); failed = true; }
         try

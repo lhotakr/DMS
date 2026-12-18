@@ -7,6 +7,7 @@ public sealed class DurableSchedulerEngine
     private readonly Func<ScheduledJobDefinition, DateTime, CancellationToken, Task<ScheduledJobRunResult>> _run;
     private readonly Action _verifyInputs;
     private readonly Action<ScheduledJobDefinition> _verifyOutputs;
+    private readonly Func<ScheduledJobDefinition, CancellationToken, Task<string?>>? _verifyJobReady;
     private readonly Action<string>? _log;
     private readonly Func<DateTime> _utcNow;
     private readonly object _gate = new();
@@ -18,11 +19,13 @@ public sealed class DurableSchedulerEngine
     public DurableSchedulerEngine(string root, string jobsPath,
         Func<ScheduledJobDefinition, DateTime, CancellationToken, Task<ScheduledJobRunResult>> run,
         Action verifyInputs, Action<ScheduledJobDefinition> verifyOutputs,
-        Action<string>? log = null, Func<DateTime>? utcNow = null)
+        Action<string>? log = null, Func<DateTime>? utcNow = null,
+        Func<ScheduledJobDefinition, CancellationToken, Task<string?>>? verifyJobReady = null)
     {
         _root = root; _jobsPath = jobsPath; _run = run;
         _verifyInputs = verifyInputs; _verifyOutputs = verifyOutputs;
         _log = log; _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _verifyJobReady = verifyJobReady;
     }
 
     private IReadOnlyList<ScheduledJobDefinition> ReadJobs()
@@ -127,6 +130,33 @@ public sealed class DurableSchedulerEngine
                 Finish(pending, "Failed", "No enabled delivery configured.", 0);
                 continue;
             }
+            // Check external dependencies before claiming the run. A failed
+            // preflight cannot have delivered anything, so deferral is safe.
+            // Never use this path to replay a run which has already started.
+            if (_verifyJobReady is not null)
+            {
+                var readinessError = await _verifyJobReady(job, token);
+                token.ThrowIfCancellationRequested();
+                if (readinessError is not null)
+                {
+                    Defer(pending, readinessError);
+                    continue;
+                }
+
+                // Settings may have changed during the asynchronous probe.
+                job = ReadJobs().FirstOrDefault(j => DurableSchedulerPlanner.JobKey(j.Id) == DurableSchedulerPlanner.JobKey(pending.JobId));
+                if (job is null || !job.IsEnabled || DurableSchedulerPlanner.Signature(job) != pending.Signature)
+                {
+                    Finish(pending, "Cancelled", "Job removed, disabled or schedule changed before execution.", 0);
+                    continue;
+                }
+                if (job.Deliveries is null || job.Deliveries.Any(d => d is null) || !job.Deliveries.Any(d => d.IsEnabled))
+                {
+                    Finish(pending, "Failed", "No enabled delivery configured.", 0);
+                    continue;
+                }
+            }
+
             using var jobLock = SchedulerShareLease.TryAcquireJob(_root, job.Id);
             if (jobLock is null)
             {

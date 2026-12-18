@@ -153,6 +153,29 @@ try
         }
         finally { await Stop(task, cts); }
     }
+    var sqlRoot = Path.Combine(root, "sql-defer"); Directory.CreateDirectory(sqlRoot);
+    var sqlJobs = Path.Combine(sqlRoot, "jobs.json");
+    SchedulerStateFiles.Write(sqlJobs, new ScheduledJobFile { Jobs = new() { Job("sql", "0 6 * * *") } });
+    Interlocked.Exchange(ref clockTicks, start.Ticks);
+    var sqlAvailable = 0; var sqlCalls = 0;
+    using (var cts = new CancellationTokenSource())
+    {
+        var engine = new DurableSchedulerEngine(sqlRoot, sqlJobs,
+            (j, when, ct) => { Interlocked.Increment(ref sqlCalls); return Task.FromResult(ScheduledJobRunResult.Ok(j.Id, Clock(), Clock(), new[] { "test" })); },
+            () => { }, _ => { }, Console.WriteLine, Clock,
+            verifyJobReady: (_, _) => Task.FromResult<string?>(Volatile.Read(ref sqlAvailable) == 0 ? "WINDOWS_AUTH_SSPI" : null));
+        var task = engine.RunLoopAsync("SERVICE", TimeSpan.FromMilliseconds(100), cts.Token);
+        try
+        {
+            await Until(() => SchedulerStateFiles.LoadState(sqlRoot).Runs.Values.Any(r => r.State == "Queued" && r.NotBeforeUtc.HasValue && r.Error == "WINDOWS_AUTH_SSPI"), "SQL authentication failure defers occurrence");
+            Check(sqlCalls == 0, "SQL preflight failure prevents report generation or delivery");
+            Volatile.Write(ref sqlAvailable, 1);
+            Interlocked.Exchange(ref clockTicks, start.AddMinutes(1).Ticks);
+            await Until(() => SchedulerStateFiles.LoadState(sqlRoot).Runs.Values.Any(r => r.State == "Success"), "SQL connection restored");
+            Check(sqlCalls == 1, "Deferred SQL occurrence resumes exactly once without delivery replay");
+        }
+        finally { await Stop(task, cts); }
+    }
     Console.WriteLine("ALL SCHEDULER SMOKE TESTS PASSED");
 }
 finally { Directory.Delete(root, recursive: true); }
